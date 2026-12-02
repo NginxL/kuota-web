@@ -1,11 +1,20 @@
 import { es } from '../i18n/es';
-import { estimateIndexedAdjustment, formatCurrency, resolveFixedExpenseValue } from '../lib/calculations';
-import type {
-  CardRecord,
-  ExpenseInstallmentRecord,
-  ExpensePlanRecord,
-  FixedExpenseValueRecord,
-  IndexRateRecord,
+import {
+  calculateFullSalarySummary,
+  calculateHoursFromTimes,
+  estimateIndexedAdjustment,
+  formatCurrency,
+  getWorkingDaysInMonth,
+  resolveFixedExpenseValue,
+} from '../lib/calculations';
+import {
+  getDefaultArgentinaHolidays,
+  type CardRecord,
+  type ExpenseInstallmentRecord,
+  type ExpensePlanRecord,
+  type FixedExpenseValueRecord,
+  type IncomeItemRecord,
+  type IndexRateRecord,
 } from '../lib/kuotaStore';
 
 interface AnalyticsViewProps {
@@ -13,6 +22,10 @@ interface AnalyticsViewProps {
   month: number;
   currency: string;
   currencyFormat: string;
+  hourlyRate: number;
+  defaultStartTime: string;
+  defaultEndTime: string;
+  incomeItems: IncomeItemRecord[];
   cards: CardRecord[];
   plans: ExpensePlanRecord[];
   installments: ExpenseInstallmentRecord[];
@@ -27,6 +40,10 @@ export function AnalyticsView({
   month,
   currency,
   currencyFormat,
+  hourlyRate,
+  defaultStartTime,
+  defaultEndTime,
+  incomeItems,
   cards,
   plans,
   installments,
@@ -130,11 +147,22 @@ export function AnalyticsView({
       fixedSum += amt;
     }
 
+    const dailyHours = calculateHoursFromTimes(defaultStartTime, defaultEndTime) || 10;
+    const wDays = getWorkingDaysInMonth(y, m, getDefaultArgentinaHolidays(m));
+    const projectedIncome = calculateFullSalarySummary(
+      wDays.length * dailyHours,
+      hourlyRate,
+      incomeItems,
+      0,
+    ).toInvoice;
+
     return {
       label: `${es.app.monthNames[m - 1].slice(0, 3)} ${String(y).slice(-2)}`,
       instSum,
       fixedSum,
       total: instSum + fixedSum,
+      projectedIncome,
+      netProjected: projectedIncome - (instSum + fixedSum),
     };
   });
 
@@ -212,7 +240,20 @@ export function AnalyticsView({
           {projection6.map((p) => (
             <div key={p.label} className="rounded-lg border border-white/10 bg-[#0F1218] p-4 space-y-1.5">
               <p className="text-xs font-medium text-[#94A3B8]">{p.label}</p>
-              <p className="text-lg font-semibold text-white">{fmt(p.total)}</p>
+              <div className="flex items-baseline justify-between">
+                <span className="text-xs text-[#94A3B8]">Gastos:</span>
+                <span className="text-sm font-semibold text-white">{fmt(p.total)}</span>
+              </div>
+              <div className="flex items-baseline justify-between">
+                <span className="text-xs text-[#94A3B8]">Facturación est.:</span>
+                <span className="text-sm font-semibold text-sky-400">{fmt(p.projectedIncome)}</span>
+              </div>
+              <div className="flex items-baseline justify-between border-t border-white/10 pt-1">
+                <span className="text-xs text-[#94A3B8]">Saldo neto est.:</span>
+                <span className={`text-sm font-semibold ${p.netProjected >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                  {fmt(p.netProjected)}
+                </span>
+              </div>
               <p className="text-[11px] text-[#64748B]">
                 Cuotas: {fmt(p.instSum)} · Fijos: {fmt(p.fixedSum)}
               </p>
