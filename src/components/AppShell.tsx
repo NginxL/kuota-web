@@ -147,34 +147,32 @@ export function AppShell({
     [state.salaryPeriodsByMonth, monthKey, state.profile.defaultHourlyRate],
   );
 
-  // Compute monthly salary income: reflects real invoiced + collected extras in wallet when marked,
+  // Compute monthly salary income: reflects real invoiced + collected side jobs in wallet when marked,
   // or projected salary before invoicing so Dashboard KPI stays informative.
   const monthlyIncome = useMemo(() => {
-    const sideTotal = state.sideJobEntries.reduce((acc, e) => acc + e.amount, 0);
-    const hasRealWallet = currentMonthSettlements.some(
-      (s) => s.invoiced || s.extrasCollected,
-    );
+    const collectedSideJobsTotal = state.sideJobEntries
+      .filter((e) => e.collected && e.currency === state.profile.currency)
+      .reduce((acc, e) => acc + e.amount, 0);
+    const hasRealWallet = currentMonthSettlements.some((s) => s.invoiced);
     if (hasRealWallet) {
       const walletSalary = currentMonthSettlements.reduce(
-        (acc, s) =>
-          acc +
-          (s.invoiced ? (s.invoicedAmount ?? 0) : 0) +
-          (s.extrasCollected ? s.extrasAmount : 0),
+        (acc, s) => acc + (s.invoiced ? (s.invoicedAmount ?? 0) : 0),
         0,
       );
-      return walletSalary + sideTotal;
+      return walletSalary + collectedSideJobsTotal;
     }
     const totalHours = currentMonthEntries.reduce((acc, w) => acc + w.hours, 0);
     return calculateFullSalarySummary(
       totalHours,
       state.profile.defaultHourlyRate,
       state.incomeItems,
-      sideTotal,
+      collectedSideJobsTotal,
     ).grandTotal;
   }, [
     currentMonthSettlements,
     currentMonthEntries,
     state.profile.defaultHourlyRate,
+    state.profile.currency,
     state.incomeItems,
     state.sideJobEntries,
   ]);
@@ -674,24 +672,6 @@ export function AppShell({
                   };
                 });
               }}
-              onCollectExtras={(periodIndex) =>
-                setState((prev) => {
-                  const list = prev.salaryPeriodsByMonth[monthKey] ?? currentMonthSettlements;
-                  const nextList = list.map((s) =>
-                    s.periodIndex === periodIndex
-                      ? {
-                          ...s,
-                          extrasCollected: !s.extrasCollected,
-                          extrasCollectedAt: !s.extrasCollected ? new Date().toISOString() : null,
-                        }
-                      : s,
-                  );
-                  return {
-                    ...prev,
-                    salaryPeriodsByMonth: { ...prev.salaryPeriodsByMonth, [monthKey]: nextList },
-                  };
-                })
-              }
               onNavigateMonth={(ny, nm) => {
                 setYear(ny);
                 setMonth(nm);
@@ -709,18 +689,31 @@ export function AppShell({
                   incomeItems: prev.incomeItems.filter((i) => i.id !== id),
                 }))
               }
-              sideJobs={state.sideJobs}
               sideJobEntries={state.sideJobEntries}
-              onAddSideJob={(job) =>
-                setState((prev) => ({
-                  ...prev,
-                  sideJobs: [...prev.sideJobs, { ...job, id: `sj-${Date.now()}` }],
-                }))
-              }
               onAddSideJobEntry={(entry) =>
                 setState((prev) => ({
                   ...prev,
                   sideJobEntries: [...prev.sideJobEntries, { ...entry, id: `sje-${Date.now()}` }],
+                }))
+              }
+              onToggleSideJobCollected={(id) =>
+                setState((prev) => ({
+                  ...prev,
+                  sideJobEntries: prev.sideJobEntries.map((e) =>
+                    e.id === id
+                      ? {
+                          ...e,
+                          collected: !e.collected,
+                          collectedAt: !e.collected ? new Date().toISOString() : null,
+                        }
+                      : e,
+                  ),
+                }))
+              }
+              onDeleteSideJobEntry={(id) =>
+                setState((prev) => ({
+                  ...prev,
+                  sideJobEntries: prev.sideJobEntries.filter((e) => e.id !== id),
                 }))
               }
             />
