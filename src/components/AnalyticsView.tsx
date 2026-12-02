@@ -1,0 +1,225 @@
+import { es } from '../i18n/es';
+import { estimateIndexedAdjustment, formatCurrency, resolveFixedExpenseValue } from '../lib/calculations';
+import type {
+  CardRecord,
+  ExpenseInstallmentRecord,
+  ExpensePlanRecord,
+  FixedExpenseValueRecord,
+  IndexRateRecord,
+} from '../lib/kuotaStore';
+
+interface AnalyticsViewProps {
+  year: number;
+  month: number;
+  currency: string;
+  currencyFormat: string;
+  cards: CardRecord[];
+  plans: ExpensePlanRecord[];
+  installments: ExpenseInstallmentRecord[];
+  fixedValues: FixedExpenseValueRecord[];
+  indexRates: IndexRateRecord[];
+}
+
+const PIE_COLORS = ['#6366F1', '#0EA5E9', '#10B981', '#F59E0B', '#EC4899', '#8B5CF6', '#EF4444'];
+
+export function AnalyticsView({
+  year,
+  month,
+  currency,
+  currencyFormat,
+  cards,
+  plans,
+  installments,
+  fixedValues,
+  indexRates,
+}: AnalyticsViewProps) {
+  const fmt = (v: number) => formatCurrency(v, currency, currencyFormat);
+
+  // 1. Pie chart: expenses by card for current month
+  const sliceMap = new Map<string, { label: string; amount: number; color: string }>();
+  for (const inst of installments) {
+    if (inst.year !== year || inst.month !== month) continue;
+    const plan = plans.find((p) => p.id === inst.planId);
+    let amt = inst.amount;
+    if (plan?.kind === 'fixed') {
+      const fv = resolveFixedExpenseValue(
+        fixedValues.filter((v) => v.planId === plan.id),
+        year,
+        month,
+      );
+      if (fv) amt = fv.amount;
+    }
+    const card = cards.find((c) => c.id === inst.paymentMethodId);
+    const key = card?.id ?? 'fixed';
+    const label = card?.name ?? es.payments.groupFixedNoCard;
+    const prev = sliceMap.get(key);
+    sliceMap.set(key, {
+      label,
+      amount: (prev?.amount ?? 0) + amt,
+      color: card?.colorHex ?? PIE_COLORS[sliceMap.size % PIE_COLORS.length],
+    });
+  }
+  const slices = Array.from(sliceMap.values()).filter((s) => s.amount > 0);
+  const totalMonth = slices.reduce((acc, s) => acc + s.amount, 0);
+
+  // Build SVG conic-gradient style for clean donut
+  let accumPct = 0;
+  const gradientStops = slices
+    .map((s) => {
+      const pct = totalMonth > 0 ? (s.amount / totalMonth) * 100 : 0;
+      const start = accumPct;
+      accumPct += pct;
+      return `${s.color} ${start.toFixed(2)}% ${accumPct.toFixed(2)}%`;
+    })
+    .join(', ');
+
+  // 2. Last 12 months comparison (uses actual installments where available, otherwise baseline fixed)
+  const history12 = Array.from({ length: 12 }, (_, idx) => {
+    const offset = idx - 11;
+    const d = new Date(year, month - 1 + offset, 1);
+    const y = d.getFullYear();
+    const m = d.getMonth() + 1;
+    const monthInsts = installments.filter((i) => i.year === y && i.month === m);
+    let sum = monthInsts.reduce((acc, i) => acc + i.amount, 0);
+    if (sum === 0 && offset < 0) {
+      // Show fixed baseline for historical comparison when no installments recorded
+      sum = plans
+        .filter((p) => p.kind === 'fixed')
+        .reduce((acc, p) => acc + p.installmentAmount, 0);
+    }
+    return { label: `${es.app.monthNames[m - 1].slice(0, 3)}`, sum };
+  });
+  const maxHist = Math.max(1, ...history12.map((h) => h.sum));
+
+  // 3. Projection next 6 months (pending installments + estimated fixed)
+  const projection6 = Array.from({ length: 6 }, (_, idx) => {
+    const offset = idx + 1;
+    const d = new Date(year, month - 1 + offset, 1);
+    const y = d.getFullYear();
+    const m = d.getMonth() + 1;
+
+    // Pending installments scheduled for (y, m)
+    let instSum = 0;
+    for (const p of plans) {
+      if (p.kind !== 'installments') continue;
+      const startTotal = p.startYear * 12 + p.startMonth;
+      const targetTotal = y * 12 + m;
+      const instNum = p.startInstallment + (targetTotal - startTotal);
+      if (instNum >= p.startInstallment && instNum <= p.totalInstallments) {
+        instSum += p.installmentAmount;
+      }
+    }
+
+    // Fixed expenses (with optional periodic indexation)
+    let fixedSum = 0;
+    for (const p of plans) {
+      if (p.kind !== 'fixed') continue;
+      const fv = resolveFixedExpenseValue(
+        fixedValues.filter((v) => v.planId === p.id),
+        y,
+        m,
+      );
+      let amt = fv ? fv.amount : p.installmentAmount;
+      if (p.indexType !== 'none' && p.indexPeriodMonths) {
+        const rates = indexRates.filter((r) => r.indexName === p.indexType).map((r) => r.value);
+        const periodsElapsed = Math.floor(offset / p.indexPeriodMonths);
+        if (periodsElapsed > 0 && rates.length > 0) {
+          amt = estimateIndexedAdjustment(amt, periodsElapsed * p.indexPeriodMonths, rates);
+        }
+      }
+      fixedSum += amt;
+    }
+
+    return {
+      label: `${es.app.monthNames[m - 1].slice(0, 3)} ${String(y).slice(-2)}`,
+      instSum,
+      fixedSum,
+      total: instSum + fixedSum,
+    };
+  });
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-xl font-semibold text-white">{es.analytics.title}</h1>
+        <p className="text-sm text-[#94A3B8]">{es.analytics.subtitle}</p>
+      </div>
+
+      <div className="grid gap-6 lg:grid-cols-2">
+        {/* Torta por tarjeta */}
+        <section className="rounded-xl border border-white/10 bg-[#171B24] p-5 space-y-4">
+          <h2 className="text-base font-medium text-white">{es.analytics.pieTitle}</h2>
+          {slices.length === 0 ? (
+            <p className="text-xs text-[#94A3B8]">{es.analytics.noData}</p>
+          ) : (
+            <div className="flex flex-wrap items-center gap-6">
+              <div
+                className="relative h-44 w-44 rounded-full shrink-0"
+                style={{ background: `conic-gradient(${gradientStops})` }}
+              >
+                <div className="absolute inset-6 flex flex-col items-center justify-center rounded-full bg-[#171B24] text-center">
+                  <span className="text-[10px] text-[#94A3B8]">{es.analytics.totalMonth}</span>
+                  <span className="text-xs font-semibold text-white">{fmt(totalMonth)}</span>
+                </div>
+              </div>
+              <div className="flex-1 space-y-2 text-xs">
+                {slices.map((s) => (
+                  <div key={s.label} className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: s.color }} />
+                      <span className="text-[#E2E8F0]">{s.label}</span>
+                    </div>
+                    <span className="font-medium text-white">
+                      {fmt(s.amount)} ({((s.amount / totalMonth) * 100).toFixed(0)}%)
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </section>
+
+        {/* Últimos 12 meses */}
+        <section className="rounded-xl border border-white/10 bg-[#171B24] p-5 space-y-4">
+          <h2 className="text-base font-medium text-white">{es.analytics.historyTitle}</h2>
+          <div className="flex h-44 items-end gap-2 pt-4">
+            {history12.map((h, i) => {
+              const heightPct = Math.max(6, (h.sum / maxHist) * 100);
+              return (
+                <div key={`${h.label}-${i}`} className="flex flex-1 flex-col items-center gap-1.5">
+                  <div className="flex w-full flex-1 items-end">
+                    <div
+                      className="w-full rounded-t bg-indigo-500/80 transition-all hover:bg-indigo-400"
+                      style={{ height: `${heightPct}%` }}
+                      title={`${h.label}: ${fmt(h.sum)}`}
+                    />
+                  </div>
+                  <span className="text-[10px] text-[#94A3B8]">{h.label}</span>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      </div>
+
+      {/* Proyección próximos 6 meses */}
+      <section className="rounded-xl border border-white/10 bg-[#171B24] p-5 space-y-4">
+        <div>
+          <h2 className="text-base font-medium text-white">{es.analytics.projectionTitle}</h2>
+          <p className="text-xs text-[#94A3B8]">{es.analytics.projectionSubtitle}</p>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {projection6.map((p) => (
+            <div key={p.label} className="rounded-lg border border-white/10 bg-[#0F1218] p-4 space-y-1.5">
+              <p className="text-xs font-medium text-[#94A3B8]">{p.label}</p>
+              <p className="text-lg font-semibold text-white">{fmt(p.total)}</p>
+              <p className="text-[11px] text-[#64748B]">
+                Cuotas: {fmt(p.instSum)} · Fijos: {fmt(p.fixedSum)}
+              </p>
+            </div>
+          ))}
+        </div>
+      </section>
+    </div>
+  );
+}
