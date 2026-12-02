@@ -454,8 +454,8 @@ export function AppShell({
       </aside>
 
       {/* Main Content */}
-      <main className="flex-1 p-4 sm:p-6 lg:p-8 overflow-y-auto">
-        <div className="mx-auto max-w-6xl space-y-6">
+      <main className="flex-1 p-4 sm:p-6 overflow-y-auto">
+        <div className="mx-auto max-w-7xl space-y-4">
           {/* Month / Year selector */}
           <div className="flex items-center justify-between rounded-xl border border-white/10 bg-[#171B24] px-4 py-2.5">
             <button
@@ -506,10 +506,14 @@ export function AppShell({
               hourlyRate={state.profile.defaultHourlyRate}
               defaultStartTime={state.profile.defaultStartTime}
               defaultEndTime={state.profile.defaultEndTime}
+              includeHolidaysInAuto={state.profile.includeHolidaysInAuto}
               onChangePayPeriod={(p: PayPeriodType) => handleUpdateProfile({ payPeriod: p })}
               onChangeHourlyRate={(rate) => handleUpdateProfile({ defaultHourlyRate: rate })}
               onChangeDefaultTimes={(start, end) =>
                 handleUpdateProfile({ defaultStartTime: start, defaultEndTime: end })
+              }
+              onChangeIncludeHolidays={(include) =>
+                handleUpdateProfile({ includeHolidaysInAuto: include })
               }
               workEntries={currentMonthEntries}
               holidays={currentMonthHolidays}
@@ -526,13 +530,9 @@ export function AppShell({
                   const existing = prev.holidaysByMonth[monthKey] ?? getDefaultArgentinaHolidays(month);
                   const has = existing.includes(day);
                   const nextHols = has ? existing.filter((d) => d !== day) : [...existing, day];
-                  const nextEntries = has
-                    ? prev.workEntriesByMonth[monthKey] ?? []
-                    : (prev.workEntriesByMonth[monthKey] ?? []).filter((e) => e.day !== day);
                   return {
                     ...prev,
                     holidaysByMonth: { ...prev.holidaysByMonth, [monthKey]: nextHols },
-                    workEntriesByMonth: { ...prev.workEntriesByMonth, [monthKey]: nextEntries },
                   };
                 })
               }
@@ -615,7 +615,11 @@ export function AppShell({
                     ) || 10;
                   const nextWork =
                     prev.workEntriesByMonth[nextKey] ??
-                    getWorkingDaysInMonth(ny, nm, nextHols).map((d) => ({
+                    getWorkingDaysInMonth(
+                      ny,
+                      nm,
+                      prev.profile.includeHolidaysInAuto ? [] : nextHols,
+                    ).map((d) => ({
                       id: `w-${nextKey}-${d}`,
                       day: d,
                       inTime: prev.profile.defaultStartTime,
@@ -684,10 +688,25 @@ export function AppShell({
                 }))
               }
               onDeleteIncomeItem={(id) =>
-                setState((prev) => ({
-                  ...prev,
-                  incomeItems: prev.incomeItems.filter((i) => i.id !== id),
-                }))
+                setState((prev) => {
+                  const target = prev.incomeItems.find((i) => i.id === id);
+                  if (!target) return prev;
+                  const startedThisMonth =
+                    target.effectiveYear === year && target.effectiveMonth === month;
+                  const isClosed = Boolean(prev.salaryHistory[monthKey]);
+                  if (startedThisMonth && !isClosed) {
+                    return {
+                      ...prev,
+                      incomeItems: prev.incomeItems.filter((i) => i.id !== id),
+                    };
+                  }
+                  return {
+                    ...prev,
+                    incomeItems: prev.incomeItems.map((i) =>
+                      i.id === id ? { ...i, endedAtKey: monthKey } : i,
+                    ),
+                  };
+                })
               }
               sideJobEntries={state.sideJobEntries}
               onAddSideJobEntry={(entry) =>

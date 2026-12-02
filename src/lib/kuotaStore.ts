@@ -100,6 +100,25 @@ export interface IncomeItemRecord {
   value: number;
   isDefault: boolean;
   quincena: 1 | 2;
+  effectiveYear?: number;
+  effectiveMonth?: number;
+  endedAtKey?: string | null; // YYYY-MM from which this item is deleted/hidden onward
+}
+
+export function isIncomeItemActiveInMonth(
+  item: IncomeItemRecord,
+  year: number,
+  month: number,
+): boolean {
+  const targetKey = getMonthKey(year, month);
+  if (item.effectiveYear && item.effectiveMonth) {
+    const startKey = getMonthKey(item.effectiveYear, item.effectiveMonth);
+    if (targetKey < startKey) return false;
+  }
+  if (item.endedAtKey && targetKey >= item.endedAtKey) {
+    return false;
+  }
+  return true;
 }
 
 export interface SideJobRecord {
@@ -167,6 +186,7 @@ export interface UserProfileSettings {
   defaultHourlyRate: number;
   defaultStartTime: string;
   defaultEndTime: string;
+  includeHolidaysInAuto: boolean;
   payPeriod: PayPeriodType;
   avatarUrl: string | null;
   carryOverOverride: number | null;
@@ -447,6 +467,7 @@ export function createDemoState(year: number, month: number): KuotaState {
       defaultHourlyRate: 7500,
       defaultStartTime: '07:00',
       defaultEndTime: '17:00',
+      includeHolidaysInAuto: false,
       payPeriod: 'biweekly',
       avatarUrl: null,
       carryOverOverride: null,
@@ -610,6 +631,7 @@ export async function loadKuotaFromSupabase(
       defaultHourlyRate: Number(profileRes.data.default_hourly_rate ?? 7500),
       defaultStartTime: '07:00',
       defaultEndTime: '17:00',
+      includeHolidaysInAuto: false,
       payPeriod: (profileRes.data.pay_period as PayPeriodType) ?? 'biweekly',
       avatarUrl: profileRes.data.avatar_url ?? null,
       carryOverOverride: null,
