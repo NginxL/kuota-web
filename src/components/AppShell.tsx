@@ -85,11 +85,49 @@ export function AppShell({
   const [activeSection, setActiveSection] = useState<NavSection>('dashboard');
   const [profileModalOpen, setProfileModalOpen] = useState(false);
 
-  const [state, setState] = useState<KuotaState>(() =>
-    isDemo
+  const cacheKey = isDemo ? 'kuota_salary_cache_demo' : 'kuota_salary_cache_user';
+
+  const [state, setState] = useState<KuotaState>(() => {
+    const base = isDemo
       ? createDemoState(now.getFullYear(), now.getMonth() + 1)
-      : createEmptyState(now.getFullYear(), now.getMonth() + 1),
-  );
+      : createEmptyState(now.getFullYear(), now.getMonth() + 1);
+    try {
+      const raw = localStorage.getItem(cacheKey);
+      if (raw) {
+        const cached = JSON.parse(raw) as Partial<KuotaState>;
+        return { ...base, ...cached };
+      }
+    } catch {
+      // ignore cache errors
+    }
+    return base;
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        cacheKey,
+        JSON.stringify({
+          incomeItems: state.incomeItems,
+          workEntriesByMonth: state.workEntriesByMonth,
+          holidaysByMonth: state.holidaysByMonth,
+          salaryPeriodsByMonth: state.salaryPeriodsByMonth,
+          salaryHistory: state.salaryHistory,
+          sideJobEntries: state.sideJobEntries,
+        }),
+      );
+    } catch {
+      // ignore storage errors
+    }
+  }, [
+    cacheKey,
+    state.incomeItems,
+    state.workEntriesByMonth,
+    state.holidaysByMonth,
+    state.salaryPeriodsByMonth,
+    state.salaryHistory,
+    state.sideJobEntries,
+  ]);
 
   const accent = ACCENT_THEMES[accentId];
 
@@ -103,24 +141,32 @@ export function AppShell({
       if (cancelled) return;
       setState((prev) => {
         const dbItems = loaded.incomeItems ?? [];
-        const mergedIncomeItems = dbItems.map((li) => {
-          const existing = prev.incomeItems.find((pi) => pi.id === li.id);
-          return existing
-            ? {
-                ...li,
-                effectiveYear: existing.effectiveYear,
-                effectiveMonth: existing.effectiveMonth,
-                endedAtKey: existing.endedAtKey,
-              }
-            : li;
-        });
+        const dbIds = new Set(dbItems.map((i) => i.id));
+        const localOnly = prev.incomeItems.filter((pi) => !dbIds.has(pi.id));
+        const mergedIncomeItems = [
+          ...dbItems.map((li) => {
+            const existing = prev.incomeItems.find((pi) => pi.id === li.id);
+            return existing
+              ? {
+                  ...li,
+                  effectiveYear: existing.effectiveYear,
+                  effectiveMonth: existing.effectiveMonth,
+                  endedAtKey: existing.endedAtKey,
+                }
+              : li;
+          }),
+          ...localOnly,
+        ];
 
         return {
           ...prev,
           ...loaded,
           profile: loaded.profile ? { ...prev.profile, ...loaded.profile } : prev.profile,
           incomeItems: mergedIncomeItems,
-          sideJobEntries: loaded.sideJobEntries ?? prev.sideJobEntries,
+          sideJobEntries:
+            loaded.sideJobEntries && loaded.sideJobEntries.length > 0
+              ? loaded.sideJobEntries
+              : prev.sideJobEntries,
         };
       });
     });
@@ -710,10 +756,13 @@ export function AppShell({
                   incomeItems: [...prev.incomeItems, { ...item, id: newId }],
                 }));
                 if (!isDemo && supabase) {
-                  supabase.auth.getUser().then(({ data }) => {
+                  supabase.auth.getUser().then(async ({ data }) => {
                     const uid = data.user?.id;
-                    if (!uid) return;
-                    supabase?.from('income_items').insert({
+                    if (!uid || !supabase) return;
+                    await supabase
+                      .from('profiles')
+                      .upsert({ id: uid }, { onConflict: 'id', ignoreDuplicates: true });
+                    await supabase.from('income_items').insert({
                       id: newId,
                       user_id: uid,
                       name: item.name,
