@@ -96,11 +96,33 @@ export function AppShell({
       if (!uid || cancelled) return;
       const loaded = await loadKuotaFromSupabase(uid, year, month);
       if (cancelled) return;
-      setState((prev) => ({
-        ...prev,
-        ...loaded,
-        profile: loaded.profile ?? prev.profile,
-      }));
+      setState((prev) => {
+        const mergedIncomeItems = (loaded.incomeItems && loaded.incomeItems.length > 0
+          ? loaded.incomeItems
+          : prev.incomeItems
+        ).map((li) => {
+          const existing = prev.incomeItems.find((pi) => pi.id === li.id);
+          return existing
+            ? {
+                ...li,
+                effectiveYear: existing.effectiveYear,
+                effectiveMonth: existing.effectiveMonth,
+                endedAtKey: existing.endedAtKey,
+              }
+            : li;
+        });
+
+        return {
+          ...prev,
+          ...loaded,
+          profile: loaded.profile ? { ...prev.profile, ...loaded.profile } : prev.profile,
+          incomeItems: mergedIncomeItems,
+          sideJobEntries:
+            loaded.sideJobEntries && loaded.sideJobEntries.length > 0
+              ? loaded.sideJobEntries
+              : prev.sideJobEntries,
+        };
+      });
     });
     return () => {
       cancelled = true;
@@ -681,12 +703,28 @@ export function AppShell({
                 setMonth(nm);
               }}
               incomeItems={state.incomeItems}
-              onAddIncomeItem={(item) =>
+              onAddIncomeItem={(item) => {
+                const newId = crypto.randomUUID();
                 setState((prev) => ({
                   ...prev,
-                  incomeItems: [...prev.incomeItems, { ...item, id: `ii-${Date.now()}` }],
-                }))
-              }
+                  incomeItems: [...prev.incomeItems, { ...item, id: newId }],
+                }));
+                if (!isDemo && supabase) {
+                  supabase.auth.getUser().then(({ data }) => {
+                    const uid = data.user?.id;
+                    if (!uid) return;
+                    supabase?.from('income_items').insert({
+                      id: newId,
+                      user_id: uid,
+                      name: item.name,
+                      mode: item.mode,
+                      value: item.value,
+                      is_default: item.isDefault,
+                      quincena: item.quincena,
+                    });
+                  });
+                }
+              }}
               onDeleteIncomeItem={(id) =>
                 setState((prev) => {
                   const target = prev.incomeItems.find((i) => i.id === id);
@@ -695,6 +733,9 @@ export function AppShell({
                     target.effectiveYear === year && target.effectiveMonth === month;
                   const isClosed = Boolean(prev.salaryHistory[monthKey]);
                   if (startedThisMonth && !isClosed) {
+                    if (!isDemo && supabase) {
+                      supabase.from('income_items').delete().eq('id', id);
+                    }
                     return {
                       ...prev,
                       incomeItems: prev.incomeItems.filter((i) => i.id !== id),
