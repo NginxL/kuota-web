@@ -21,6 +21,7 @@ import {
 } from '../lib/calculations';
 import {
   createDemoState,
+  createEmptyState,
   fetchArgentinaDatosIndices,
   fetchMonotributoCategories,
   getDefaultArgentinaHolidays,
@@ -84,7 +85,11 @@ export function AppShell({
   const [activeSection, setActiveSection] = useState<NavSection>('dashboard');
   const [profileModalOpen, setProfileModalOpen] = useState(false);
 
-  const [state, setState] = useState<KuotaState>(() => createDemoState(now.getFullYear(), now.getMonth() + 1));
+  const [state, setState] = useState<KuotaState>(() =>
+    isDemo
+      ? createDemoState(now.getFullYear(), now.getMonth() + 1)
+      : createEmptyState(now.getFullYear(), now.getMonth() + 1),
+  );
 
   const accent = ACCENT_THEMES[accentId];
 
@@ -97,10 +102,8 @@ export function AppShell({
       const loaded = await loadKuotaFromSupabase(uid, year, month);
       if (cancelled) return;
       setState((prev) => {
-        const mergedIncomeItems = (loaded.incomeItems && loaded.incomeItems.length > 0
-          ? loaded.incomeItems
-          : prev.incomeItems
-        ).map((li) => {
+        const dbItems = loaded.incomeItems ?? [];
+        const mergedIncomeItems = dbItems.map((li) => {
           const existing = prev.incomeItems.find((pi) => pi.id === li.id);
           return existing
             ? {
@@ -117,10 +120,7 @@ export function AppShell({
           ...loaded,
           profile: loaded.profile ? { ...prev.profile, ...loaded.profile } : prev.profile,
           incomeItems: mergedIncomeItems,
-          sideJobEntries:
-            loaded.sideJobEntries && loaded.sideJobEntries.length > 0
-              ? loaded.sideJobEntries
-              : prev.sideJobEntries,
+          sideJobEntries: loaded.sideJobEntries ?? prev.sideJobEntries,
         };
       });
     });

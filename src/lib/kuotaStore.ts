@@ -231,6 +231,53 @@ export function getDefaultArgentinaHolidays(month: number): number[] {
   return fixedHolidays[month] ?? [];
 }
 
+export function createEmptyState(year: number, month: number): KuotaState {
+  const currentKey = getMonthKey(year, month);
+  const defaultHolidays = getDefaultArgentinaHolidays(month);
+  const workingDays = getWorkingDaysInMonth(year, month, defaultHolidays);
+  const workEntries: WorkEntryRecord[] = workingDays.map((day) => ({
+    id: `w-${currentKey}-${day}`,
+    day,
+    inTime: '07:00',
+    outTime: '17:00',
+    hours: 10,
+    notes: '',
+  }));
+
+  return {
+    profile: {
+      fullName: '',
+      currency: 'ARS',
+      currencyFormat: 'es-AR',
+      defaultHourlyRate: 7500,
+      defaultStartTime: '07:00',
+      defaultEndTime: '17:00',
+      includeHolidaysInAuto: false,
+      payPeriod: 'biweekly',
+      avatarUrl: null,
+      carryOverOverride: null,
+    },
+    spaces: [],
+    cards: [],
+    paymentDates: [],
+    plans: [],
+    installments: [],
+    fixedValues: [],
+    fixedCardOverrides: [],
+    indexRates: [],
+    workEntries,
+    workEntriesByMonth: { [currentKey]: workEntries },
+    holidaysByMonth: { [currentKey]: defaultHolidays },
+    salaryPeriodsByMonth: {},
+    salaryHistory: {},
+    incomeItems: [],
+    sideJobs: [],
+    sideJobEntries: [],
+    householdMembers: [],
+    auditLogs: [],
+  };
+}
+
 export function createDemoState(year: number, month: number): KuotaState {
   const spaces: PaymentSpaceRecord[] = [
     { id: 'sp-personal', name: 'Personal', spaceType: 'personal', ownerId: 'demo', householdId: null },
@@ -425,31 +472,11 @@ export function createDemoState(year: number, month: number): KuotaState {
     },
   ];
 
-  const incomeItems: IncomeItemRecord[] = [
-    { id: 'ii-1', name: 'Monotributo Cat. D', mode: 'fixed', value: 64270.78, isDefault: true, quincena: 1 },
-    { id: 'ii-2', name: 'Plus puntualidad', mode: 'percent', value: 5, isDefault: true, quincena: 2 },
-  ];
+  const incomeItems: IncomeItemRecord[] = [];
 
-  const sideJobs: SideJobRecord[] = [
-    { id: 'sj-1', name: 'Soporte técnico', client: 'Estudio Sur', rateType: 'hourly', defaultRate: 12000 },
-  ];
+  const sideJobs: SideJobRecord[] = [];
 
-  const sideJobEntries: SideJobEntryRecord[] = [
-    {
-      id: 'sje-1',
-      sideJobId: 'sj-1',
-      description: 'Migración red · Estudio Sur',
-      rateType: 'hourly',
-      hours: 6,
-      hourlyRate: 12000,
-      amount: 72000,
-      currency: 'ARS',
-      collected: false,
-      collectedAt: null,
-      entryDate: `${year}-${String(month).padStart(2, '0')}-12`,
-      notes: '',
-    },
-  ];
+  const sideJobEntries: SideJobEntryRecord[] = [];
 
   const householdMembers: HouseholdMemberRecord[] = [
     { id: 'hm-1', householdId: 'hh-1', email: 'valery@kuota.local', role: 'owner' },
