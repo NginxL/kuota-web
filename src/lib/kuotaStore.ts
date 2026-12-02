@@ -515,14 +515,20 @@ export async function loadKuotaFromSupabase(
   }
 
   if (incomeItemsRes.data) {
-    partial.incomeItems = incomeItemsRes.data.map((ii) => ({
-      id: ii.id,
-      name: ii.name,
-      mode: ii.mode,
-      value: Number(ii.value),
-      isDefault: ii.is_default,
-      quincena: ii.quincena,
-    }));
+    partial.incomeItems = incomeItemsRes.data.map((ii) => {
+      const created = ii.created_at ? new Date(ii.created_at) : new Date();
+      return {
+        id: ii.id,
+        name: ii.name,
+        mode: ii.mode,
+        value: Number(ii.value),
+        isDefault: ii.is_default,
+        quincena: ii.quincena,
+        effectiveYear: ii.effective_year ?? created.getFullYear(),
+        effectiveMonth: ii.effective_month ?? created.getMonth() + 1,
+        endedAtKey: ii.ended_at_key ?? null,
+      };
+    });
   }
 
   if (sideJobsRes.data) {

@@ -770,6 +770,9 @@ export function AppShell({
                       value: item.value,
                       is_default: item.isDefault,
                       quincena: item.quincena,
+                      effective_year: item.effectiveYear ?? year,
+                      effective_month: item.effectiveMonth ?? month,
+                      ended_at_key: item.endedAtKey ?? null,
                     });
                   });
                 }
@@ -789,6 +792,9 @@ export function AppShell({
                       ...prev,
                       incomeItems: prev.incomeItems.filter((i) => i.id !== id),
                     };
+                  }
+                  if (!isDemo && supabase) {
+                    supabase.from('income_items').update({ ended_at_key: monthKey }).eq('id', id);
                   }
                   return {
                     ...prev,
