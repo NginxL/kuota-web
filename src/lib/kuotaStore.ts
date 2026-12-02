@@ -113,9 +113,15 @@ export interface SideJobRecord {
 export interface SideJobEntryRecord {
   id: string;
   sideJobId: string;
-  entryDate: string;
+  description: string;
+  rateType: 'fixed' | 'hourly';
   hours: number;
+  hourlyRate: number;
   amount: number;
+  currency: 'ARS' | 'USD';
+  collected: boolean;
+  collectedAt: string | null;
+  entryDate: string;
   notes: string;
 }
 
@@ -409,7 +415,20 @@ export function createDemoState(year: number, month: number): KuotaState {
   ];
 
   const sideJobEntries: SideJobEntryRecord[] = [
-    { id: 'sje-1', sideJobId: 'sj-1', entryDate: `${year}-${String(month).padStart(2, '0')}-12`, hours: 6, amount: 72000, notes: 'Migración red' },
+    {
+      id: 'sje-1',
+      sideJobId: 'sj-1',
+      description: 'Migración red · Estudio Sur',
+      rateType: 'hourly',
+      hours: 6,
+      hourlyRate: 12000,
+      amount: 72000,
+      currency: 'ARS',
+      collected: false,
+      collectedAt: null,
+      entryDate: `${year}-${String(month).padStart(2, '0')}-12`,
+      notes: '',
+    },
   ];
 
   const householdMembers: HouseholdMemberRecord[] = [
@@ -483,16 +502,61 @@ export interface MonotributoCategory {
   total: number;
 }
 
+export type IibbProvinceId = 'none' | 'arba_servicios' | 'caba_agip' | 'chaco_atp';
+
+export const IIBB_PROVINCES: { id: IibbProvinceId; label: string; amounts: Record<string, number> }[] = [
+  {
+    id: 'arba_servicios',
+    label: 'Buenos Aires (ARBA · Servicios)',
+    amounts: {
+      A: 11505, B: 18720, C: 29260, D: 40685, E: 53850,
+      F: 76250, G: 103490, H: 179010, I: 229420, J: 302140, K: 420750,
+    },
+  },
+  {
+    id: 'caba_agip',
+    label: 'CABA (AGIP)',
+    amounts: {
+      A: 30025, B: 43990, C: 61675, D: 76570, E: 90070,
+      F: 112880, G: 134990, H: 204810, I: 229250, J: 262530, K: 316525,
+    },
+  },
+  {
+    id: 'chaco_atp',
+    label: 'Chaco (ATP)',
+    amounts: {
+      A: 10416, B: 16686, C: 24125, D: 38587, E: 51527,
+      F: 64410, G: 77281, H: 115675, I: 138278, J: 161857, K: 187053,
+    },
+  },
+  {
+    id: 'none',
+    label: 'Solo Nacional (sin IIBB)',
+    amounts: {},
+  },
+];
+
+export function getIibbForCategory(provinceId: IibbProvinceId, categoria: string): number {
+  const prov = IIBB_PROVINCES.find((p) => p.id === provinceId);
+  return prov?.amounts[categoria.toUpperCase()] ?? 0;
+}
+
 export async function fetchMonotributoCategories(): Promise<MonotributoCategory[]> {
   try {
-    const resp = await fetch('https://categoriasmonotributo.com.ar/api/categorias');
+    const resp = await fetch('https://categoriasmonotributo.com.ar/datos/categorias-vigentes.json');
     if (!resp.ok) return [];
-    const data = (await resp.json()) as Array<{ categoria?: string; total?: number; cuota_mensual?: number }>;
-    return data
+    const json = (await resp.json()) as {
+      categorias?: Array<{
+        categoria?: string;
+        total_mensual?: { servicios?: number; venta_cosas_muebles?: number };
+      }>;
+    };
+    const list = json.categorias ?? [];
+    return list
       .filter((c) => c.categoria)
       .map((c) => ({
         categoria: String(c.categoria),
-        total: Number(c.total ?? c.cuota_mensual ?? 0),
+        total: Number(c.total_mensual?.servicios ?? c.total_mensual?.venta_cosas_muebles ?? 0),
       }));
   } catch {
     return [];
@@ -664,9 +728,15 @@ export async function loadKuotaFromSupabase(
     partial.sideJobEntries = sideJobEntriesRes.data.map((e) => ({
       id: e.id,
       sideJobId: e.side_job_id,
-      entryDate: e.entry_date,
+      description: e.notes || 'Trabajo aparte',
+      rateType: Number(e.hours) > 0 ? 'hourly' : 'fixed',
       hours: Number(e.hours),
+      hourlyRate: Number(e.hours) > 0 ? Number(e.amount) / Number(e.hours) : 0,
       amount: Number(e.amount),
+      currency: 'ARS',
+      collected: false,
+      collectedAt: null,
+      entryDate: e.entry_date,
       notes: e.notes ?? '',
     }));
   }
