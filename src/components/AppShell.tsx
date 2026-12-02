@@ -14,16 +14,22 @@ import {
 import { es } from '../i18n/es';
 import {
   calculateFullSalarySummary,
+  calculateHoursFromTimes,
+  getWorkingDaysInMonth,
   resolveFixedExpenseValue,
   type PayPeriodType,
 } from '../lib/calculations';
 import {
   createDemoState,
   fetchArgentinaDatosIndices,
+  fetchMonotributoCategories,
+  getDefaultArgentinaHolidays,
+  getMonthKey,
   loadKuotaFromSupabase,
   type ExpenseKind,
   type IndexType,
   type KuotaState,
+  type SalaryPeriodSettlement,
   type UserProfileSettings,
 } from '../lib/kuotaStore';
 import { supabase } from '../lib/supabase';
@@ -107,17 +113,71 @@ export function AppShell({
     setMonth(d.getMonth() + 1);
   };
 
-  // Compute monthly salary income
+  const monthKey = getMonthKey(year, month);
+  const currentMonthEntries = useMemo(
+    () => state.workEntriesByMonth[monthKey] ?? [],
+    [state.workEntriesByMonth, monthKey],
+  );
+  const currentMonthHolidays =
+    state.holidaysByMonth[monthKey] ?? getDefaultArgentinaHolidays(month);
+  const currentMonthSettlements = useMemo(
+    () =>
+      state.salaryPeriodsByMonth[monthKey] ?? [
+        {
+          periodIndex: 1,
+          hourlyRate: state.profile.defaultHourlyRate,
+          extrasAmount: 0,
+          invoiced: false,
+          invoicedAmount: null,
+          invoicedAt: null,
+          extrasCollected: false,
+          extrasCollectedAt: null,
+        },
+        {
+          periodIndex: 2,
+          hourlyRate: state.profile.defaultHourlyRate,
+          extrasAmount: 0,
+          invoiced: false,
+          invoicedAmount: null,
+          invoicedAt: null,
+          extrasCollected: false,
+          extrasCollectedAt: null,
+        },
+      ],
+    [state.salaryPeriodsByMonth, monthKey, state.profile.defaultHourlyRate],
+  );
+
+  // Compute monthly salary income: reflects real invoiced + collected extras in wallet when marked,
+  // or projected salary before invoicing so Dashboard KPI stays informative.
   const monthlyIncome = useMemo(() => {
-    const totalHours = state.workEntries.reduce((acc, w) => acc + w.hours, 0);
     const sideTotal = state.sideJobEntries.reduce((acc, e) => acc + e.amount, 0);
+    const hasRealWallet = currentMonthSettlements.some(
+      (s) => s.invoiced || s.extrasCollected,
+    );
+    if (hasRealWallet) {
+      const walletSalary = currentMonthSettlements.reduce(
+        (acc, s) =>
+          acc +
+          (s.invoiced ? (s.invoicedAmount ?? 0) : 0) +
+          (s.extrasCollected ? s.extrasAmount : 0),
+        0,
+      );
+      return walletSalary + sideTotal;
+    }
+    const totalHours = currentMonthEntries.reduce((acc, w) => acc + w.hours, 0);
     return calculateFullSalarySummary(
       totalHours,
       state.profile.defaultHourlyRate,
       state.incomeItems,
       sideTotal,
     ).grandTotal;
-  }, [state.workEntries, state.profile.defaultHourlyRate, state.incomeItems, state.sideJobEntries]);
+  }, [
+    currentMonthSettlements,
+    currentMonthEntries,
+    state.profile.defaultHourlyRate,
+    state.incomeItems,
+    state.sideJobEntries,
+  ]);
 
   // Compute card totals for DashboardView
   const { cardTotals, fixedNoCardTotal, fixedNoCardPaid } = useMemo(() => {
@@ -439,26 +499,203 @@ export function AppShell({
 
           {activeSection === 'salary' && (
             <SalaryView
+              year={year}
+              month={month}
               accent={accent}
               currency={state.profile.currency}
               currencyFormat={state.profile.currencyFormat}
               payPeriod={state.profile.payPeriod}
               hourlyRate={state.profile.defaultHourlyRate}
+              defaultStartTime={state.profile.defaultStartTime}
+              defaultEndTime={state.profile.defaultEndTime}
               onChangePayPeriod={(p: PayPeriodType) => handleUpdateProfile({ payPeriod: p })}
               onChangeHourlyRate={(rate) => handleUpdateProfile({ defaultHourlyRate: rate })}
-              workEntries={state.workEntries}
-              onAddWorkEntry={(entry) =>
+              onChangeDefaultTimes={(start, end) =>
+                handleUpdateProfile({ defaultStartTime: start, defaultEndTime: end })
+              }
+              workEntries={currentMonthEntries}
+              holidays={currentMonthHolidays}
+              periodSettlements={currentMonthSettlements}
+              salaryHistory={state.salaryHistory}
+              onSetMonthWorkEntries={(entries) =>
                 setState((prev) => ({
                   ...prev,
-                  workEntries: [...prev.workEntries, { ...entry, id: `w-${Date.now()}` }],
+                  workEntriesByMonth: { ...prev.workEntriesByMonth, [monthKey]: entries },
                 }))
               }
-              onDeleteWorkEntry={(id) =>
-                setState((prev) => ({
-                  ...prev,
-                  workEntries: prev.workEntries.filter((w) => w.id !== id),
-                }))
+              onToggleHoliday={(day) =>
+                setState((prev) => {
+                  const existing = prev.holidaysByMonth[monthKey] ?? getDefaultArgentinaHolidays(month);
+                  const has = existing.includes(day);
+                  const nextHols = has ? existing.filter((d) => d !== day) : [...existing, day];
+                  const nextEntries = has
+                    ? prev.workEntriesByMonth[monthKey] ?? []
+                    : (prev.workEntriesByMonth[monthKey] ?? []).filter((e) => e.day !== day);
+                  return {
+                    ...prev,
+                    holidaysByMonth: { ...prev.holidaysByMonth, [monthKey]: nextHols },
+                    workEntriesByMonth: { ...prev.workEntriesByMonth, [monthKey]: nextEntries },
+                  };
+                })
               }
+              onUpdatePeriodSettlement={(periodIndex, patch: Partial<SalaryPeriodSettlement>) =>
+                setState((prev) => {
+                  const list = prev.salaryPeriodsByMonth[monthKey] ?? currentMonthSettlements;
+                  const exists = list.some((s) => s.periodIndex === periodIndex);
+                  const nextList = exists
+                    ? list.map((s) => (s.periodIndex === periodIndex ? { ...s, ...patch } : s))
+                    : [
+                        ...list,
+                        {
+                          periodIndex,
+                          hourlyRate: prev.profile.defaultHourlyRate,
+                          extrasAmount: 0,
+                          invoiced: false,
+                          invoicedAmount: null,
+                          invoicedAt: null,
+                          extrasCollected: false,
+                          extrasCollectedAt: null,
+                          ...patch,
+                        },
+                      ];
+                  return {
+                    ...prev,
+                    salaryPeriodsByMonth: { ...prev.salaryPeriodsByMonth, [monthKey]: nextList },
+                  };
+                })
+              }
+              onInvoicePeriod={async (periodIndex, finalAmount) => {
+                // 1. Mark period invoiced and save immutable snapshot into salaryHistory
+                const nowIso = new Date().toISOString();
+                // 2. Prepare next month: check Monotributo update + pre-fill working days
+                const nextD = new Date(year, month, 1);
+                const ny = nextD.getFullYear();
+                const nm = nextD.getMonth() + 1;
+                const nextKey = getMonthKey(ny, nm);
+                const monoCats = await fetchMonotributoCategories();
+
+                setState((prev) => {
+                  const list = prev.salaryPeriodsByMonth[monthKey] ?? currentMonthSettlements;
+                  const nextList = list.map((s) =>
+                    s.periodIndex === periodIndex
+                      ? { ...s, invoiced: !s.invoiced, invoicedAmount: finalAmount, invoicedAt: nowIso }
+                      : s,
+                  );
+
+                  const totalHours = (prev.workEntriesByMonth[monthKey] ?? []).reduce(
+                    (acc, w) => acc + w.hours,
+                    0,
+                  );
+                  const totalInvoiced = nextList.reduce(
+                    (acc, s) => acc + (s.invoiced ? (s.invoicedAmount ?? 0) : 0),
+                    0,
+                  );
+                  const totalExtrasCollected = nextList.reduce(
+                    (acc, s) => acc + (s.extrasCollected ? s.extrasAmount : 0),
+                    0,
+                  );
+
+                  // Update Monotributo item if found in community JSON
+                  let updatedIncomeItems = prev.incomeItems;
+                  if (monoCats.length > 0) {
+                    updatedIncomeItems = prev.incomeItems.map((ii) => {
+                      const match = ii.name.match(/monotributo\s+cat\.?\s*([a-k])/i);
+                      if (!match) return ii;
+                      const found = monoCats.find(
+                        (c) => c.categoria.toUpperCase() === match[1].toUpperCase(),
+                      );
+                      return found && found.total > 0 ? { ...ii, value: found.total } : ii;
+                    });
+                  }
+
+                  // Pre-populate next month working days (excluding holidays) with default schedule
+                  const nextHols = prev.holidaysByMonth[nextKey] ?? getDefaultArgentinaHolidays(nm);
+                  const hrs =
+                    calculateHoursFromTimes(
+                      prev.profile.defaultStartTime,
+                      prev.profile.defaultEndTime,
+                    ) || 10;
+                  const nextWork =
+                    prev.workEntriesByMonth[nextKey] ??
+                    getWorkingDaysInMonth(ny, nm, nextHols).map((d) => ({
+                      id: `w-${nextKey}-${d}`,
+                      day: d,
+                      inTime: prev.profile.defaultStartTime,
+                      outTime: prev.profile.defaultEndTime,
+                      hours: hrs,
+                      notes: '',
+                    }));
+
+                  const nextPeriods = prev.salaryPeriodsByMonth[nextKey] ?? [
+                    {
+                      periodIndex: 1,
+                      hourlyRate: prev.profile.defaultHourlyRate,
+                      extrasAmount: 0,
+                      invoiced: false,
+                      invoicedAmount: null,
+                      invoicedAt: null,
+                      extrasCollected: false,
+                      extrasCollectedAt: null,
+                    },
+                    {
+                      periodIndex: 2,
+                      hourlyRate: prev.profile.defaultHourlyRate,
+                      extrasAmount: 0,
+                      invoiced: false,
+                      invoicedAmount: null,
+                      invoicedAt: null,
+                      extrasCollected: false,
+                      extrasCollectedAt: null,
+                    },
+                  ];
+
+                  return {
+                    ...prev,
+                    incomeItems: updatedIncomeItems,
+                    salaryPeriodsByMonth: {
+                      ...prev.salaryPeriodsByMonth,
+                      [monthKey]: nextList,
+                      [nextKey]: nextPeriods,
+                    },
+                    holidaysByMonth: { ...prev.holidaysByMonth, [nextKey]: nextHols },
+                    workEntriesByMonth: { ...prev.workEntriesByMonth, [nextKey]: nextWork },
+                    salaryHistory: {
+                      ...prev.salaryHistory,
+                      [monthKey]: {
+                        monthKey,
+                        payPeriod: prev.profile.payPeriod,
+                        periods: nextList,
+                        totalHours,
+                        totalInvoiced,
+                        totalExtrasCollected,
+                        closedAt: nowIso,
+                      },
+                    },
+                  };
+                });
+              }}
+              onCollectExtras={(periodIndex) =>
+                setState((prev) => {
+                  const list = prev.salaryPeriodsByMonth[monthKey] ?? currentMonthSettlements;
+                  const nextList = list.map((s) =>
+                    s.periodIndex === periodIndex
+                      ? {
+                          ...s,
+                          extrasCollected: !s.extrasCollected,
+                          extrasCollectedAt: !s.extrasCollected ? new Date().toISOString() : null,
+                        }
+                      : s,
+                  );
+                  return {
+                    ...prev,
+                    salaryPeriodsByMonth: { ...prev.salaryPeriodsByMonth, [monthKey]: nextList },
+                  };
+                })
+              }
+              onNavigateMonth={(ny, nm) => {
+                setYear(ny);
+                setMonth(nm);
+              }}
               incomeItems={state.incomeItems}
               onAddIncomeItem={(item) =>
                 setState((prev) => ({
@@ -561,6 +798,10 @@ export function AppShell({
               month={month}
               currency={state.profile.currency}
               currencyFormat={state.profile.currencyFormat}
+              hourlyRate={state.profile.defaultHourlyRate}
+              defaultStartTime={state.profile.defaultStartTime}
+              defaultEndTime={state.profile.defaultEndTime}
+              incomeItems={state.incomeItems}
               cards={state.cards}
               plans={state.plans}
               installments={state.installments}

@@ -1,5 +1,5 @@
 import type { CardNetwork } from '../components/CardsView';
-import type { ClosingRuleType, PayPeriodType } from './calculations';
+import { getWorkingDaysInMonth, type ClosingRuleType, type PayPeriodType } from './calculations';
 import { supabase } from './supabase';
 
 export interface PaymentSpaceRecord {
@@ -133,11 +133,34 @@ export interface AuditLogRecord {
   createdAt: string;
 }
 
+export interface SalaryPeriodSettlement {
+  periodIndex: number; // 1 or 2 for biweekly, 1..5 for weekly, 1 for monthly
+  hourlyRate: number;
+  extrasAmount: number;
+  invoiced: boolean;
+  invoicedAmount: number | null;
+  invoicedAt: string | null;
+  extrasCollected: boolean;
+  extrasCollectedAt: string | null;
+}
+
+export interface SalaryMonthSnapshot {
+  monthKey: string; // YYYY-MM
+  payPeriod: PayPeriodType;
+  periods: SalaryPeriodSettlement[];
+  totalHours: number;
+  totalInvoiced: number;
+  totalExtrasCollected: number;
+  closedAt: string;
+}
+
 export interface UserProfileSettings {
   fullName: string;
   currency: string;
   currencyFormat: string;
   defaultHourlyRate: number;
+  defaultStartTime: string;
+  defaultEndTime: string;
   payPeriod: PayPeriodType;
   avatarUrl: string | null;
   carryOverOverride: number | null;
@@ -154,11 +177,32 @@ export interface KuotaState {
   fixedCardOverrides: FixedExpenseCardOverrideRecord[];
   indexRates: IndexRateRecord[];
   workEntries: WorkEntryRecord[];
+  workEntriesByMonth: Record<string, WorkEntryRecord[]>;
+  holidaysByMonth: Record<string, number[]>;
+  salaryPeriodsByMonth: Record<string, SalaryPeriodSettlement[]>;
+  salaryHistory: Record<string, SalaryMonthSnapshot>;
   incomeItems: IncomeItemRecord[];
   sideJobs: SideJobRecord[];
   sideJobEntries: SideJobEntryRecord[];
   householdMembers: HouseholdMemberRecord[];
   auditLogs: AuditLogRecord[];
+}
+
+export function getMonthKey(year: number, month: number): string {
+  return `${year}-${String(month).padStart(2, '0')}`;
+}
+
+export function getDefaultArgentinaHolidays(month: number): number[] {
+  const fixedHolidays: Record<number, number[]> = {
+    1: [1],
+    3: [24],
+    4: [2],
+    5: [1, 25],
+    6: [20],
+    7: [9],
+    12: [8, 25],
+  };
+  return fixedHolidays[month] ?? [];
 }
 
 export function createDemoState(year: number, month: number): KuotaState {
@@ -320,15 +364,39 @@ export function createDemoState(year: number, month: number): KuotaState {
     { indexName: 'icl', year, month: Math.max(1, month - 1), value: 2.9 },
   ];
 
-  const workEntries: WorkEntryRecord[] = [
-    { id: 'w-1', day: 2, inTime: '07:00', outTime: '17:00', hours: 10, notes: '' },
-    { id: 'w-2', day: 3, inTime: '07:00', outTime: '17:00', hours: 10, notes: '' },
-    { id: 'w-3', day: 4, inTime: '07:00', outTime: '17:00', hours: 10, notes: '' },
-    { id: 'w-4', day: 5, inTime: '07:00', outTime: '17:00', hours: 10, notes: '' },
-    { id: 'w-5', day: 6, inTime: '07:00', outTime: '17:00', hours: 10, notes: '' },
-    { id: 'w-6', day: 9, inTime: '08:00', outTime: '17:00', hours: 9, notes: '' },
-    { id: 'w-7', day: 16, inTime: '07:00', outTime: '17:00', hours: 10, notes: 'Hora extra' },
-    { id: 'w-8', day: 17, inTime: '07:00', outTime: '17:00', hours: 10, notes: '' },
+  const currentKey = getMonthKey(year, month);
+  const defaultHolidays = getDefaultArgentinaHolidays(month);
+  const workingDays = getWorkingDaysInMonth(year, month, defaultHolidays);
+  const workEntries: WorkEntryRecord[] = workingDays.map((day) => ({
+    id: `w-${currentKey}-${day}`,
+    day,
+    inTime: '07:00',
+    outTime: '17:00',
+    hours: 10,
+    notes: '',
+  }));
+
+  const defaultSettlements: SalaryPeriodSettlement[] = [
+    {
+      periodIndex: 1,
+      hourlyRate: 7500,
+      extrasAmount: 0,
+      invoiced: false,
+      invoicedAmount: null,
+      invoicedAt: null,
+      extrasCollected: false,
+      extrasCollectedAt: null,
+    },
+    {
+      periodIndex: 2,
+      hourlyRate: 7500,
+      extrasAmount: 0,
+      invoiced: false,
+      invoicedAmount: null,
+      invoicedAt: null,
+      extrasCollected: false,
+      extrasCollectedAt: null,
+    },
   ];
 
   const incomeItems: IncomeItemRecord[] = [
@@ -358,6 +426,8 @@ export function createDemoState(year: number, month: number): KuotaState {
       currency: 'ARS',
       currencyFormat: 'es-AR',
       defaultHourlyRate: 7500,
+      defaultStartTime: '07:00',
+      defaultEndTime: '17:00',
       payPeriod: 'biweekly',
       avatarUrl: null,
       carryOverOverride: null,
@@ -371,6 +441,10 @@ export function createDemoState(year: number, month: number): KuotaState {
     fixedCardOverrides: [],
     indexRates,
     workEntries,
+    workEntriesByMonth: { [currentKey]: workEntries },
+    holidaysByMonth: { [currentKey]: defaultHolidays },
+    salaryPeriodsByMonth: { [currentKey]: defaultSettlements },
+    salaryHistory: {},
     incomeItems,
     sideJobs,
     sideJobEntries,
@@ -470,6 +544,8 @@ export async function loadKuotaFromSupabase(
       currency: profileRes.data.currency ?? 'ARS',
       currencyFormat: profileRes.data.currency_format ?? 'es-AR',
       defaultHourlyRate: Number(profileRes.data.default_hourly_rate ?? 7500),
+      defaultStartTime: '07:00',
+      defaultEndTime: '17:00',
       payPeriod: (profileRes.data.pay_period as PayPeriodType) ?? 'biweekly',
       avatarUrl: profileRes.data.avatar_url ?? null,
       carryOverOverride: null,

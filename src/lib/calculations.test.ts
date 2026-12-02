@@ -2,8 +2,11 @@ import { describe, expect, it } from 'vitest';
 import {
   calculateExpectedRemainder,
   calculateFullSalarySummary,
+  calculateHoursFromTimes,
   calculateWorkMonthSummary,
   estimateIndexedAdjustment,
+  getPeriodIndexForDay,
+  getWorkingDaysInMonth,
   isPayDateBetweenClosingAndDue,
   resolveCardDatesForMonth,
   resolveFixedExpenseValue,
@@ -150,5 +153,30 @@ describe('calculateFullSalarySummary', () => {
     expect(res.itemsTotal).toBe(139000);
     expect(res.toInvoice).toBe(889000);
     expect(res.grandTotal).toBe(1009000);
+  });
+});
+
+describe('calculateHoursFromTimes & getWorkingDaysInMonth', () => {
+  it('computes 07:00 to 17:00 as 10 hours', () => {
+    expect(calculateHoursFromTimes('07:00', '17:00')).toBe(10);
+    expect(calculateHoursFromTimes('08:30', '17:00')).toBe(8.5);
+  });
+
+  it('excludes weekends and configured holidays from working days', () => {
+    // Dec 2026: 25 is Friday (Christmas), 8 is Tuesday (Immaculate Conception)
+    const days = getWorkingDaysInMonth(2026, 12, [8, 25]);
+    expect(days).not.toContain(5); // Saturday
+    expect(days).not.toContain(6); // Sunday
+    expect(days).not.toContain(8); // Holiday
+    expect(days).not.toContain(25); // Holiday
+    expect(days).toContain(1);
+    expect(days.length).toBe(21);
+  });
+
+  it('maps days into biweekly and weekly periods', () => {
+    expect(getPeriodIndexForDay(15, 'biweekly')).toBe(1);
+    expect(getPeriodIndexForDay(16, 'biweekly')).toBe(2);
+    expect(getPeriodIndexForDay(8, 'weekly')).toBe(2);
+    expect(getPeriodIndexForDay(20, 'monthly')).toBe(1);
   });
 });

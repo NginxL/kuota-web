@@ -304,3 +304,39 @@ export function calculateFullSalarySummary(
     grandTotal: toInvoice + sideJobsTotal,
   };
 }
+
+export function calculateHoursFromTimes(inTime: string, outTime: string): number {
+  const [ih, im] = inTime.split(':').map(Number);
+  const [oh, om] = outTime.split(':').map(Number);
+  if (!Number.isFinite(ih) || !Number.isFinite(im) || !Number.isFinite(oh) || !Number.isFinite(om)) {
+    return 0;
+  }
+  const diffMinutes = oh * 60 + om - (ih * 60 + im);
+  return diffMinutes > 0 ? Math.round((diffMinutes / 60) * 100) / 100 : 0;
+}
+
+/**
+ * Returns all weekday (Mon-Fri) day-of-month numbers for (year, month) excluding holidays.
+ */
+export function getWorkingDaysInMonth(year: number, month: number, holidays: number[] = []): number[] {
+  const daysInMonth = new Date(year, month, 0).getDate();
+  const holidaySet = new Set(holidays);
+  const result: number[] = [];
+  for (let d = 1; d <= daysInMonth; d++) {
+    const dow = new Date(year, month - 1, d).getDay();
+    if (dow !== 0 && dow !== 6 && !holidaySet.has(d)) {
+      result.push(d);
+    }
+  }
+  return result;
+}
+
+/**
+ * Maps a day of month (1..31) to its period index (1-based) for biweekly, weekly, or monthly pay.
+ */
+export function getPeriodIndexForDay(day: number, payPeriod: PayPeriodType): number {
+  if (payPeriod === 'monthly') return 1;
+  if (payPeriod === 'biweekly') return day <= 15 ? 1 : 2;
+  // weekly: 1-7 -> 1, 8-14 -> 2, 15-21 -> 3, 22-28 -> 4, 29-31 -> 5
+  return Math.min(5, Math.ceil(day / 7));
+}
