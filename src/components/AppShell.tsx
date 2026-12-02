@@ -18,6 +18,7 @@ import {
   sortCardsByDueDate,
 } from '../lib/calculations';
 import { ACCENT_THEMES, type AccentId } from '../lib/theme';
+import { CardsView } from './CardsView';
 import { KuotaLogo } from './KuotaLogo';
 
 export type NavSection =
@@ -446,7 +447,11 @@ export function AppShell({
             </div>
           )}
 
-          {(section === 'family' || section === 'payments' || section === 'cards' || section === 'analytics') && (
+          {section === 'cards' && (
+            <CardsView year={2026} month={12} isDemo={isDemo} accent={accent} />
+          )}
+
+          {(section === 'family' || section === 'payments' || section === 'analytics') && (
             <div className="rounded-2xl border border-[#262D3D] bg-[#191E29] p-8 text-center">
               <h2 className="text-base font-semibold text-[#F1F5F9]">
                 {NAV_ITEMS.find((i) => i.id === section)?.label}

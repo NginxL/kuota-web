@@ -66,8 +66,112 @@ export interface CardSummary {
   paidAmount: number;
 }
 
-export function sortCardsByDueDate<T extends { dueDay: number; name: string }>(cards: T[]): T[] {
-  return [...cards].sort((a, b) => a.dueDay - b.dueDay || a.name.localeCompare(b.name));
+export interface CardInstallmentItem {
+  id: string;
+  paymentMethodId: string;
+  description: string;
+  installmentNumber: number;
+  totalInstallments: number;
+  amount: number;
+  isPaid: boolean;
+}
+
+export interface CardTotals {
+  totalAmount: number;
+  paidAmount: number;
+  remainingAmount: number;
+}
+
+export function summarizeCardInstallments(items: CardInstallmentItem[]): CardTotals {
+  let totalAmount = 0;
+  let paidAmount = 0;
+
+  for (const item of items) {
+    totalAmount += item.amount;
+    if (item.isPaid) {
+      paidAmount += item.amount;
+    }
+  }
+
+  return {
+    totalAmount,
+    paidAmount,
+    remainingAmount: totalAmount - paidAmount,
+  };
+}
+
+export type ClosingRuleType = 'fixed_day' | 'nth_weekday';
+
+export interface CardBillingRule {
+  dueDay: number;
+  closingDay?: number | null;
+  closingRuleType?: ClosingRuleType;
+  closingOrdinal?: number | null; // 1..4 or -1 (last)
+  closingWeekday?: number | null; // 0=Sun..6=Sat
+  dueOffsetDays?: number | null; // e.g. 13 calendar days for BNA
+}
+
+export interface ResolvedCardDates {
+  closingDate: Date | null;
+  dueDate: Date;
+}
+
+function getNthWeekdayOfMonth(year: number, month: number, ordinal: number, weekday: number): Date {
+  // month is 1-12
+  if (ordinal === -1) {
+    const lastDay = new Date(year, month, 0);
+    const diff = (lastDay.getDay() - weekday + 7) % 7;
+    return new Date(year, month - 1, lastDay.getDate() - diff);
+  }
+  const firstDay = new Date(year, month - 1, 1);
+  const offset = (weekday - firstDay.getDay() + 7) % 7;
+  const day = 1 + offset + (ordinal - 1) * 7;
+  return new Date(year, month - 1, day);
+}
+
+export function resolveCardDatesForMonth(
+  rule: CardBillingRule,
+  year: number,
+  month: number,
+): ResolvedCardDates {
+  if (
+    rule.closingRuleType === 'nth_weekday' &&
+    rule.closingOrdinal &&
+    rule.closingWeekday !== null &&
+    rule.closingWeekday !== undefined
+  ) {
+    const closingDate = getNthWeekdayOfMonth(year, month, rule.closingOrdinal, rule.closingWeekday);
+    const offset = rule.dueOffsetDays ?? 13;
+    const dueDate = new Date(closingDate.getFullYear(), closingDate.getMonth(), closingDate.getDate() + offset);
+    // If due date falls on Saturday (6) or Sunday (0), move to previous Friday
+    if (dueDate.getDay() === 6) {
+      dueDate.setDate(dueDate.getDate() - 1);
+    } else if (dueDate.getDay() === 0) {
+      dueDate.setDate(dueDate.getDate() - 2);
+    }
+    return { closingDate, dueDate };
+  }
+
+  const daysInMonth = new Date(year, month, 0).getDate();
+  const safeDueDay = Math.min(rule.dueDay, daysInMonth);
+  const dueDate = new Date(year, month - 1, safeDueDay);
+  const closingDate = rule.closingDay
+    ? new Date(year, month - 1, Math.min(rule.closingDay, daysInMonth))
+    : null;
+
+  return { closingDate, dueDate };
+}
+
+export function sortCardsByDueDate<T extends CardBillingRule & { name: string }>(
+  cards: T[],
+  year = 2026,
+  month = 12,
+): T[] {
+  return [...cards].sort((a, b) => {
+    const aDue = resolveCardDatesForMonth(a, year, month).dueDate.getTime();
+    const bDue = resolveCardDatesForMonth(b, year, month).dueDate.getTime();
+    return aDue - bDue || a.name.localeCompare(b.name);
+  });
 }
 
 export function calculateExpectedRemainder(
