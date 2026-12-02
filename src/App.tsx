@@ -60,7 +60,7 @@ export default function App() {
 
   return (
     <AppShell
-      userEmail={session?.user.email ?? 'valery@kuota.local'}
+      userEmail={session?.user.email ?? 'demo@kuota.local'}
       isDemo={demoMode}
       accentId={accentId}
       onChangeAccent={handleChangeAccent}

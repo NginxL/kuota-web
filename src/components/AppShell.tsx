@@ -553,7 +553,7 @@ export function AppShell({
               currency={state.profile.currency}
               currencyFormat={state.profile.currencyFormat}
               monthlyIncome={monthlyIncome}
-              computedPreviousRemainder={120000}
+              computedPreviousRemainder={0}
               carryOverOverride={state.profile.carryOverOverride}
               onSetCarryOverOverride={(val) => handleUpdateProfile({ carryOverOverride: val })}
               cardTotals={cardTotals}
