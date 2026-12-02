@@ -183,9 +183,124 @@ export function calculateExpectedRemainder(
 }
 
 export function formatARS(amount: number): string {
-  return new Intl.NumberFormat('es-AR', {
+  return formatCurrency(amount, 'ARS', 'es-AR');
+}
+
+export function formatCurrency(amount: number, currency = 'ARS', locale = 'es-AR'): string {
+  return new Intl.NumberFormat(locale, {
     style: 'currency',
-    currency: 'ARS',
+    currency,
     minimumFractionDigits: 2,
   }).format(amount);
+}
+
+/**
+ * Checks if a given payDay (1..31) falls between a card's closing day and due day.
+ * Handles wrap-around when closingDay > dueDay (e.g. closing 24th, due 5th of next month).
+ */
+export function isPayDateBetweenClosingAndDue(
+  rule: CardBillingRule,
+  payDay: number,
+  year: number,
+  month: number,
+): boolean {
+  const { closingDate, dueDate } = resolveCardDatesForMonth(rule, year, month);
+  const dueDay = dueDate.getDate();
+  if (!closingDate) {
+    return payDay <= dueDay;
+  }
+  const closingDay = closingDate.getDate();
+  if (closingDay <= dueDay) {
+    return payDay >= closingDay && payDay <= dueDay;
+  }
+  // Wraps across month boundary (e.g. closes 24th, due 5th)
+  return payDay >= closingDay || payDay <= dueDay;
+}
+
+export interface FixedExpenseValuePoint {
+  effectiveYear: number;
+  effectiveMonth: number;
+  amount: number;
+  source: 'manual' | 'estimated' | 'indexed';
+}
+
+/**
+ * Resolves the active amount for a fixed expense in (year, month).
+ * Any edit in a given month propagates forward to subsequent months until overridden.
+ */
+export function resolveFixedExpenseValue(
+  history: FixedExpenseValuePoint[],
+  year: number,
+  month: number,
+): FixedExpenseValuePoint | null {
+  const targetKey = year * 12 + month;
+  let best: FixedExpenseValuePoint | null = null;
+  let bestKey = -1;
+
+  for (const point of history) {
+    const key = point.effectiveYear * 12 + point.effectiveMonth;
+    if (key <= targetKey && key >= bestKey) {
+      best = point;
+      bestKey = key;
+    }
+  }
+  return best;
+}
+
+/**
+ * Estimates the next periodic indexed amount (e.g. quarterly/quadrimestral IPC or ICL)
+ * using the average of the most recent monthly rates compounded over `periodMonths`.
+ */
+export function estimateIndexedAdjustment(
+  baseAmount: number,
+  periodMonths: number,
+  recentMonthlyRatesPercent: number[],
+): number {
+  if (baseAmount <= 0 || periodMonths <= 0 || recentMonthlyRatesPercent.length === 0) {
+    return baseAmount;
+  }
+  const avgRate =
+    recentMonthlyRatesPercent.reduce((acc, r) => acc + r, 0) / recentMonthlyRatesPercent.length;
+  const factor = Math.pow(1 + avgRate / 100, periodMonths);
+  return Math.round(baseAmount * factor * 100) / 100;
+}
+
+export type PayPeriodType = 'monthly' | 'weekly' | 'biweekly';
+
+export interface IncomeItemInput {
+  mode: 'fixed' | 'percent';
+  value: number;
+}
+
+export interface SalaryCalculationResult {
+  basePay: number;
+  itemsTotal: number;
+  toInvoice: number;
+  sideJobsTotal: number;
+  grandTotal: number;
+}
+
+export function calculateFullSalarySummary(
+  totalHours: number,
+  hourlyRate: number,
+  incomeItems: IncomeItemInput[],
+  sideJobsTotal: number,
+): SalaryCalculationResult {
+  const basePay = totalHours * hourlyRate;
+  let itemsTotal = 0;
+  for (const item of incomeItems) {
+    if (item.mode === 'fixed') {
+      itemsTotal += item.value;
+    } else {
+      itemsTotal += (basePay * item.value) / 100;
+    }
+  }
+  const toInvoice = basePay + itemsTotal;
+  return {
+    basePay,
+    itemsTotal,
+    toInvoice,
+    sideJobsTotal,
+    grandTotal: toInvoice + sideJobsTotal,
+  };
 }

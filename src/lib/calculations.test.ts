@@ -1,8 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
   calculateExpectedRemainder,
+  calculateFullSalarySummary,
   calculateWorkMonthSummary,
+  estimateIndexedAdjustment,
+  isPayDateBetweenClosingAndDue,
   resolveCardDatesForMonth,
+  resolveFixedExpenseValue,
   sortCardsByDueDate,
   summarizeCardInstallments,
 } from './calculations';
@@ -99,5 +103,52 @@ describe('summarizeCardInstallments', () => {
 describe('calculateExpectedRemainder', () => {
   it('computes expected remainder from salary, previous remainder, and total expenses', () => {
     expect(calculateExpectedRemainder(1235000, 350000, 1319969.09)).toBeCloseTo(265030.91, 2);
+  });
+});
+
+describe('isPayDateBetweenClosingAndDue', () => {
+  it('matches pay dates between closing and due even across month boundary', () => {
+    const bnaVisa = { dueDay: 5, closingDay: 24, closingRuleType: 'fixed_day' as const };
+    expect(isPayDateBetweenClosingAndDue(bnaVisa, 1, 2026, 12)).toBe(true);
+    expect(isPayDateBetweenClosingAndDue(bnaVisa, 25, 2026, 12)).toBe(true);
+    expect(isPayDateBetweenClosingAndDue(bnaVisa, 15, 2026, 12)).toBe(false);
+  });
+});
+
+describe('resolveFixedExpenseValue', () => {
+  it('propagates edited fixed expense values forward until next edit', () => {
+    const history = [
+      { effectiveYear: 2026, effectiveMonth: 10, amount: 500000, source: 'manual' as const },
+      { effectiveYear: 2026, effectiveMonth: 12, amount: 583600, source: 'manual' as const },
+    ];
+    expect(resolveFixedExpenseValue(history, 2026, 9)).toBeNull();
+    expect(resolveFixedExpenseValue(history, 2026, 11)?.amount).toBe(500000);
+    expect(resolveFixedExpenseValue(history, 2026, 12)?.amount).toBe(583600);
+    expect(resolveFixedExpenseValue(history, 2027, 2)?.amount).toBe(583600);
+  });
+});
+
+describe('estimateIndexedAdjustment', () => {
+  it('compounds average monthly rate over periodMonths', () => {
+    // 3% avg monthly over 4 months -> 100000 * 1.03^4 = 112550.88
+    expect(estimateIndexedAdjustment(100000, 4, [2.8, 3.0, 3.2])).toBeCloseTo(112550.88, 2);
+  });
+});
+
+describe('calculateFullSalarySummary', () => {
+  it('adds income items to toInvoice and side jobs only to grandTotal', () => {
+    const res = calculateFullSalarySummary(
+      100,
+      7500,
+      [
+        { mode: 'fixed', value: 64000 },
+        { mode: 'percent', value: 10 },
+      ],
+      120000,
+    );
+    expect(res.basePay).toBe(750000);
+    expect(res.itemsTotal).toBe(139000);
+    expect(res.toInvoice).toBe(889000);
+    expect(res.grandTotal).toBe(1009000);
   });
 });
