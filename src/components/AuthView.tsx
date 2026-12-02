@@ -1,12 +1,16 @@
 import { useState, type FormEvent } from 'react';
-import { Lock, Mail, ArrowRight, AlertCircle } from 'lucide-react';
+import { Lock, Mail, ArrowRight, AlertCircle, User } from 'lucide-react';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import { ACCENT_THEMES, type AccentId } from '../lib/theme';
+import { KuotaLogo } from './KuotaLogo';
 
 interface AuthViewProps {
+  accentId: AccentId;
+  onChangeAccent: (id: AccentId) => void;
   onDemoLogin: () => void;
 }
 
-export function AuthView({ onDemoLogin }: AuthViewProps) {
+export function AuthView({ accentId, onChangeAccent, onDemoLogin }: AuthViewProps) {
   const [mode, setMode] = useState<'login' | 'signup'>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -16,13 +20,15 @@ export function AuthView({ onDemoLogin }: AuthViewProps) {
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
 
+  const accent = ACCENT_THEMES[accentId];
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
     setInfo(null);
 
     if (!supabase) {
-      setError('Faltan las variables VITE_SUPABASE_URL y VITE_SUPABASE_ANON_KEY. Podés usar el modo demo.');
+      setError('Faltan las variables VITE_SUPABASE_URL y VITE_SUPABASE_ANON_KEY. Podés usar el modo preview.');
       return;
     }
 
@@ -58,47 +64,81 @@ export function AuthView({ onDemoLogin }: AuthViewProps) {
   };
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-[#0B0D12] px-4 py-12 text-zinc-100">
-      <div className="w-full max-w-sm space-y-8">
-        <div className="space-y-2">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-zinc-100 text-sm font-bold text-zinc-950">
-              K
+    <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-[#0F1218] px-4 py-12 text-[#F1F5F9]">
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute -top-24 left-1/2 h-72 w-[32rem] -translate-x-1/2 rounded-full opacity-15 blur-3xl"
+        style={{ backgroundColor: accent.hex }}
+      />
+
+      <div className="relative w-full max-w-sm space-y-6">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <KuotaLogo size={44} hueRotate={accent.logoHueRotate} />
+            <div>
+              <span className="text-xl font-bold tracking-tight text-[#F1F5F9]">Kuota</span>
+              <p className="text-xs text-[#94A3B8]">Finanzas personales y caja común</p>
             </div>
-            <span className="text-lg font-semibold tracking-tight">Kuota</span>
           </div>
-          <h1 className="text-2xl font-semibold tracking-tight text-zinc-50">
-            {mode === 'login' ? 'Iniciá sesión' : 'Creá tu cuenta'}
-          </h1>
-          <p className="text-sm text-zinc-400">
-            Controlá tus tarjetas, cuotas, fechas de pago y horas de trabajo en un solo lugar.
-          </p>
+
+          {/* Quick accent switcher */}
+          <div className="flex items-center gap-1.5" title="Color de acento">
+            {Object.values(ACCENT_THEMES).map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                aria-label={`Color ${t.label}`}
+                onClick={() => onChangeAccent(t.id)}
+                className={`h-3.5 w-3.5 rounded-full transition ${
+                  accentId === t.id ? 'ring-2 ring-white ring-offset-2 ring-offset-[#0F1218]' : 'opacity-60 hover:opacity-100'
+                }`}
+                style={{ backgroundColor: t.hex }}
+              />
+            ))}
+          </div>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-4 rounded-2xl border border-white/10 bg-[#13161F] p-6">
+        <form
+          onSubmit={handleSubmit}
+          className="space-y-4 rounded-2xl border border-[#262D3D] bg-[#171B24] p-6 shadow-2xl shadow-black/40"
+        >
+          <div className="pb-1">
+            <h1 className="text-xl font-semibold tracking-tight text-[#F1F5F9]">
+              {mode === 'login' ? 'Iniciá sesión' : 'Creá tu cuenta'}
+            </h1>
+            <p className="mt-0.5 text-xs text-[#94A3B8]">
+              {mode === 'login'
+                ? 'Ingresá para ver tus tarjetas, pagos del 1 y 15, y horas.'
+                : 'Completá tus datos para empezar.'}
+            </p>
+          </div>
+
           {mode === 'signup' && (
             <div className="space-y-1.5">
-              <label htmlFor="fullName" className="block text-xs font-medium text-zinc-300">
+              <label htmlFor="fullName" className="block text-xs font-medium text-[#CBD5E1]">
                 Nombre
               </label>
-              <input
-                id="fullName"
-                type="text"
-                required
-                value={fullName}
-                onChange={(e) => setFullName(e.target.value)}
-                placeholder="Tu nombre"
-                className="w-full rounded-lg border border-white/10 bg-[#0B0D12] px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-zinc-400 focus:outline-none"
-              />
+              <div className="relative">
+                <User className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[#64748B]" />
+                <input
+                  id="fullName"
+                  type="text"
+                  required
+                  value={fullName}
+                  onChange={(e) => setFullName(e.target.value)}
+                  placeholder="Tu nombre"
+                  className="w-full rounded-lg border border-[#2E3648] bg-[#11151D] py-2 pl-9 pr-3 text-sm text-[#F1F5F9] placeholder:text-[#64748B] focus:border-current focus:outline-none"
+                />
+              </div>
             </div>
           )}
 
           <div className="space-y-1.5">
-            <label htmlFor="email" className="block text-xs font-medium text-zinc-300">
+            <label htmlFor="email" className="block text-xs font-medium text-[#CBD5E1]">
               Email
             </label>
             <div className="relative">
-              <Mail className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-zinc-500" />
+              <Mail className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[#64748B]" />
               <input
                 id="email"
                 type="email"
@@ -107,17 +147,17 @@ export function AuthView({ onDemoLogin }: AuthViewProps) {
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="nombre@correo.com"
-                className="w-full rounded-lg border border-white/10 bg-[#0B0D12] py-2 pl-9 pr-3 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-zinc-400 focus:outline-none"
+                className="w-full rounded-lg border border-[#2E3648] bg-[#11151D] py-2 pl-9 pr-3 text-sm text-[#F1F5F9] placeholder:text-[#64748B] focus:border-current focus:outline-none"
               />
             </div>
           </div>
 
           <div className="space-y-1.5">
-            <label htmlFor="password" className="block text-xs font-medium text-zinc-300">
+            <label htmlFor="password" className="block text-xs font-medium text-[#CBD5E1]">
               Contraseña
             </label>
             <div className="relative">
-              <Lock className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-zinc-500" />
+              <Lock className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[#64748B]" />
               <input
                 id="password"
                 type="password"
@@ -127,18 +167,19 @@ export function AuthView({ onDemoLogin }: AuthViewProps) {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="Mínimo 8 caracteres"
-                className="w-full rounded-lg border border-white/10 bg-[#0B0D12] py-2 pl-9 pr-3 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-zinc-400 focus:outline-none"
+                className="w-full rounded-lg border border-[#2E3648] bg-[#11151D] py-2 pl-9 pr-3 text-sm text-[#F1F5F9] placeholder:text-[#64748B] focus:border-current focus:outline-none"
               />
             </div>
           </div>
 
           {mode === 'signup' && (
-            <label className="flex cursor-pointer items-start gap-2.5 pt-1 text-xs text-zinc-400">
+            <label className="flex cursor-pointer items-start gap-2.5 pt-1 text-xs text-[#94A3B8]">
               <input
                 type="checkbox"
                 checked={privacyAccepted}
                 onChange={(e) => setPrivacyAccepted(e.target.checked)}
-                className="mt-0.5 h-4 w-4 rounded border-white/20 bg-[#0B0D12] accent-zinc-100"
+                className="mt-0.5 h-4 w-4 rounded border-[#2E3648] bg-[#11151D]"
+                style={{ accentColor: accent.hex }}
               />
               <span>
                 Acepto el tratamiento de mis datos personales bajo estándares ISO 27701 (podés exportarlos o borrarlos cuando quieras).
@@ -147,14 +188,14 @@ export function AuthView({ onDemoLogin }: AuthViewProps) {
           )}
 
           {error && (
-            <div className="flex items-start gap-2 rounded-lg border border-red-500/20 bg-red-500/10 p-3 text-xs text-red-300">
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+            <div className="flex items-start gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-300">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
               <span>{error}</span>
             </div>
           )}
 
           {info && (
-            <div className="rounded-lg border border-emerald-500/20 bg-emerald-500/10 p-3 text-xs text-emerald-300">
+            <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs text-emerald-300">
               {info}
             </div>
           )}
@@ -162,7 +203,8 @@ export function AuthView({ onDemoLogin }: AuthViewProps) {
           <button
             type="submit"
             disabled={loading}
-            className="flex w-full items-center justify-center gap-2 rounded-lg bg-zinc-100 px-4 py-2.5 text-sm font-medium text-zinc-950 transition hover:bg-white disabled:opacity-50"
+            style={{ backgroundColor: accent.hex }}
+            className="flex w-full items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-sm font-semibold text-[#0B1215] transition hover:opacity-90 disabled:opacity-50"
           >
             {loading ? 'Procesando...' : mode === 'login' ? 'Entrar' : 'Crear cuenta'}
             <ArrowRight className="h-4 w-4" />
@@ -172,14 +214,14 @@ export function AuthView({ onDemoLogin }: AuthViewProps) {
             <button
               type="button"
               onClick={onDemoLogin}
-              className="w-full rounded-lg border border-white/10 bg-transparent px-4 py-2 text-xs font-medium text-zinc-300 transition hover:bg-white/5"
+              className="w-full rounded-lg border border-[#2E3648] bg-[#11151D] px-4 py-2 text-xs font-medium text-[#CBD5E1] transition hover:bg-[#1E2432]"
             >
               Entrar en modo preview (sin Supabase)
             </button>
           )}
         </form>
 
-        <p className="text-center text-xs text-zinc-400">
+        <p className="text-center text-xs text-[#94A3B8]">
           {mode === 'login' ? '¿Todavía no tenés cuenta?' : '¿Ya tenés cuenta?'}{' '}
           <button
             type="button"
@@ -188,7 +230,8 @@ export function AuthView({ onDemoLogin }: AuthViewProps) {
               setError(null);
               setInfo(null);
             }}
-            className="font-medium text-zinc-100 underline underline-offset-4 hover:text-white"
+            style={{ color: accent.hex }}
+            className="font-semibold underline underline-offset-4 hover:opacity-80"
           >
             {mode === 'login' ? 'Registrate' : 'Iniciá sesión'}
           </button>
