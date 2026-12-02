@@ -7,6 +7,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Trash2,
+  X,
 } from 'lucide-react';
 import { es } from '../i18n/es';
 import {
@@ -22,6 +23,7 @@ import {
   getIibbForCategory,
   getMonthKey,
   IIBB_PROVINCES,
+  isIncomeItemActiveInMonth,
   type IibbProvinceId,
   type IncomeItemRecord,
   type MonotributoCategory,
@@ -42,9 +44,11 @@ interface SalaryViewProps {
   hourlyRate: number;
   defaultStartTime: string;
   defaultEndTime: string;
+  includeHolidaysInAuto: boolean;
   onChangePayPeriod: (p: PayPeriodType) => void;
   onChangeHourlyRate: (rate: number) => void;
   onChangeDefaultTimes: (start: string, end: string) => void;
+  onChangeIncludeHolidays: (include: boolean) => void;
   workEntries: WorkEntryRecord[];
   holidays: number[];
   periodSettlements: SalaryPeriodSettlement[];
@@ -78,9 +82,11 @@ export function SalaryView({
   hourlyRate,
   defaultStartTime,
   defaultEndTime,
+  includeHolidaysInAuto,
   onChangePayPeriod,
   onChangeHourlyRate,
   onChangeDefaultTimes,
+  onChangeIncludeHolidays,
   workEntries,
   holidays,
   periodSettlements,
@@ -106,8 +112,9 @@ export function SalaryView({
     year * 12 + month > now.getFullYear() * 12 + (now.getMonth() + 1);
   const isHistoricalClosed = Boolean(salaryHistory[viewingKey]);
 
-  // Collapsible config (hidden by default)
-  const [showConfig, setShowConfig] = useState(false);
+  // Modals (hidden by default)
+  const [showConfigModal, setShowConfigModal] = useState(false);
+  const [showHistoryModal, setShowHistoryModal] = useState(false);
 
   // Simulation local state for future months
   const [simEntries, setSimEntries] = useState<WorkEntryRecord[] | null>(null);
@@ -163,14 +170,13 @@ export function SalaryView({
   const [selectedIibbProv, setSelectedIibbProv] = useState<IibbProvinceId>('arba_servicios');
   const [monoLoading, setMonoLoading] = useState(false);
 
-  // Trabajos aparte form (hours/fixed, currency, save as pending -> collect)
+  // Trabajos aparte compact row form
   const [sjDesc, setSjDesc] = useState('');
   const [sjRateType, setSjRateType] = useState<'fixed' | 'hourly'>('fixed');
   const [sjHours, setSjHours] = useState('1');
   const [sjRateOrAmount, setSjRateOrAmount] = useState('');
   const [sjCurrency, setSjCurrency] = useState<'ARS' | 'USD'>('ARS');
 
-  // Auto-load Monotributo categories when user opens Monotributo option
   useEffect(() => {
     if (addKind !== 'monotributo' || monoCats.length > 0) return;
     let cancelled = false;
@@ -184,6 +190,11 @@ export function SalaryView({
       cancelled = true;
     };
   }, [addKind, monoCats.length]);
+
+  const activeMonthIncomeItems = useMemo(
+    () => incomeItems.filter((ii) => isIncomeItemActiveInMonth(ii, year, month)),
+    [incomeItems, year, month],
+  );
 
   const daysInMonth = new Date(year, month, 0).getDate();
   const firstDowMonFirst = (new Date(year, month - 1, 1).getDay() + 6) % 7;
@@ -207,7 +218,7 @@ export function SalaryView({
       const pEntries = activeEntries.filter((e) => getPeriodIndexForDay(e.day, payPeriod) === pIdx);
       const hours = pEntries.reduce((acc, e) => acc + e.hours, 0);
       const basePay = hours * effectiveRate;
-      const items = incomeItems.filter((ii) =>
+      const items = activeMonthIncomeItems.filter((ii) =>
         payPeriod === 'monthly' ? true : ii.quincena === pIdx || (pIdx > 2 && ii.quincena === 1),
       );
       const itemsTotal = items.reduce(
@@ -236,7 +247,16 @@ export function SalaryView({
         totalToInvoice,
       };
     });
-  }, [periodCount, periodSettlements, hourlyRate, isFutureMonth, simRates, activeEntries, payPeriod, incomeItems]);
+  }, [
+    periodCount,
+    periodSettlements,
+    hourlyRate,
+    isFutureMonth,
+    simRates,
+    activeEntries,
+    payPeriod,
+    activeMonthIncomeItems,
+  ]);
 
   const openDayEditor = (day: number) => {
     const existing = activeEntries.find((e) => e.day === day);
@@ -288,7 +308,8 @@ export function SalaryView({
 
   const handleLoadWorkingDays = () => {
     const hrs = calculateHoursFromTimes(defaultStartTime, defaultEndTime) || 10;
-    const wDays = getWorkingDaysInMonth(year, month, activeHolidays);
+    const excluded = includeHolidaysInAuto ? [] : activeHolidays;
+    const wDays = getWorkingDaysInMonth(year, month, excluded);
     const nextList: WorkEntryRecord[] = wDays.map((d) => {
       const prev = activeEntries.find((e) => e.day === d);
       return (
@@ -336,6 +357,9 @@ export function SalaryView({
         value: totalWithIibb,
         isDefault: true,
         quincena: pIdx === 2 ? 2 : 1,
+        effectiveYear: year,
+        effectiveMonth: month,
+        endedAtKey: null,
       });
       setAddingItemPeriod(null);
       return;
@@ -349,6 +373,9 @@ export function SalaryView({
       value: val,
       isDefault: false,
       quincena: pIdx === 2 ? 2 : 1,
+      effectiveYear: year,
+      effectiveMonth: month,
+      endedAtKey: null,
     });
     setNewItemName('');
     setNewItemVal('');
@@ -382,101 +409,55 @@ export function SalaryView({
   const nextMonthDate = new Date(year, month, 1);
 
   return (
-    <div className="space-y-5">
-      {/* Encabezado limpio + botón discreto Configurar */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="text-xl font-semibold text-white">{es.salary.title}</h1>
-            {isFutureMonth ? (
-              <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/15 px-2.5 py-0.5 text-[11px] text-amber-300">
-                <Sparkles className="h-3 w-3" />
-                Simulación · no guarda en histórico
-              </span>
-            ) : isHistoricalClosed ? (
-              <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/15 px-2.5 py-0.5 text-[11px] text-emerald-300">
-                <History className="h-3 w-3" />
-                Guardado en histórico
-              </span>
-            ) : (
-              <span className="rounded-full border border-white/10 bg-white/5 px-2.5 py-0.5 text-[11px] text-[#94A3B8]">
-                {currentKey === viewingKey ? 'Mes en curso' : 'Histórico editable'}
-              </span>
-            )}
-          </div>
+    <div className="space-y-3">
+      {/* Header compacto con Historial (modal) + Configurar (modal) */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <h1 className="text-lg font-semibold text-white">{es.salary.title}</h1>
+          {isFutureMonth ? (
+            <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/15 px-2.5 py-0.5 text-[11px] text-amber-300">
+              <Sparkles className="h-3 w-3" />
+              Simulación · no guarda en histórico
+            </span>
+          ) : isHistoricalClosed ? (
+            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/15 px-2.5 py-0.5 text-[11px] text-emerald-300">
+              <History className="h-3 w-3" />
+              Guardado en histórico
+            </span>
+          ) : (
+            <span className="rounded-full border border-white/10 bg-white/5 px-2.5 py-0.5 text-[11px] text-[#94A3B8]">
+              {currentKey === viewingKey ? 'Mes en curso' : 'Histórico editable'}
+            </span>
+          )}
         </div>
 
-        <button
-          type="button"
-          onClick={() => setShowConfig((v) => !v)}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 text-xs text-[#CBD5E1] hover:text-white"
-        >
-          <SlidersHorizontal className="h-3.5 w-3.5" />
-          Configurar
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowHistoryModal(true)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/5 px-2.5 py-1.5 text-xs text-[#CBD5E1] hover:text-white"
+          >
+            <History className="h-3.5 w-3.5" />
+            Historial
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowConfigModal(true)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/5 px-2.5 py-1.5 text-xs text-[#CBD5E1] hover:text-white"
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+            Configurar
+          </button>
+        </div>
       </div>
 
-      {/* Configuración oculta por defecto */}
-      {showConfig && (
-        <div className="grid gap-3 rounded-xl border border-white/15 bg-[#171B24] p-4 sm:grid-cols-2 lg:grid-cols-4">
-          <div>
-            <label className="block text-[11px] text-[#94A3B8]">{es.salary.payPeriodLabel}</label>
-            <select
-              value={payPeriod}
-              onChange={(e) => onChangePayPeriod(e.target.value as PayPeriodType)}
-              className="mt-1 w-full rounded-lg border border-white/10 bg-[#0F1218] px-2.5 py-1.5 text-xs text-white"
-            >
-              <option value="biweekly">{es.salary.periods.biweekly}</option>
-              <option value="weekly">{es.salary.periods.weekly}</option>
-              <option value="monthly">{es.salary.periods.monthly}</option>
-            </select>
-          </div>
-          <div>
-            <label className="block text-[11px] text-[#94A3B8]">Precio hora base</label>
-            <input
-              type="number"
-              value={hourlyRate}
-              onChange={(e) => onChangeHourlyRate(Number(e.target.value) || 0)}
-              className="mt-1 w-full rounded-lg border border-white/10 bg-[#0F1218] px-2.5 py-1.5 text-xs text-white"
-            />
-          </div>
-          <div>
-            <label className="block text-[11px] text-[#94A3B8]">Horario habitual</label>
-            <div className="mt-1 flex items-center gap-1.5">
-              <input
-                type="time"
-                value={defaultStartTime}
-                onChange={(e) => onChangeDefaultTimes(e.target.value, defaultEndTime)}
-                className="w-full rounded-lg border border-white/10 bg-[#0F1218] px-2 py-1 text-xs text-white"
-              />
-              <span className="text-xs text-[#64748B]">a</span>
-              <input
-                type="time"
-                value={defaultEndTime}
-                onChange={(e) => onChangeDefaultTimes(defaultStartTime, e.target.value)}
-                className="w-full rounded-lg border border-white/10 bg-[#0F1218] px-2 py-1 text-xs text-white"
-              />
-            </div>
-          </div>
-          <div className="flex items-end">
-            <button
-              type="button"
-              onClick={handleLoadWorkingDays}
-              className="w-full rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 text-xs text-white hover:bg-white/10"
-            >
-              Recargar días hábiles
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Cuerpo principal: Calendario (izq) + Tablita de suma (der) */}
-      <div className="grid gap-5 lg:grid-cols-12 items-start">
-        {/* Calendario Excel */}
-        <section className="lg:col-span-7 rounded-xl border border-white/10 bg-[#171B24] p-4 space-y-3">
-          <div className="grid grid-cols-7 gap-1.5 text-center text-[11px] font-medium text-[#94A3B8]">
+      {/* Cuerpo principal: Calendario (izq) + Quincenas y Trabajos aparte en fila (der) */}
+      <div className="grid gap-4 lg:grid-cols-12 items-start">
+        {/* Calendario compacto */}
+        <section className="lg:col-span-7 rounded-xl border border-white/10 bg-[#171B24] p-3 space-y-2">
+          <div className="grid grid-cols-7 gap-1 text-center text-[11px] font-medium text-[#94A3B8]">
             {WEEKDAYS_MON_FIRST.map((w) => (
-              <div key={w} className="py-1">
+              <div key={w} className="py-0.5">
                 {w}
               </div>
             ))}
@@ -484,7 +465,7 @@ export function SalaryView({
 
           <div className="grid grid-cols-7 gap-1.5">
             {Array.from({ length: firstDowMonFirst }).map((_, i) => (
-              <div key={`empty-${i}`} className="h-20 rounded-lg bg-[#0F1218]/40" />
+              <div key={`empty-${i}`} className="h-[70px] rounded-lg bg-[#0F1218]/40" />
             ))}
 
             {Array.from({ length: daysInMonth }, (_, i) => {
@@ -500,11 +481,11 @@ export function SalaryView({
                 <div
                   key={day}
                   onClick={() => openDayEditor(day)}
-                  className={`group relative flex h-20 cursor-pointer flex-col justify-between rounded-lg border p-1.5 transition ${
+                  className={`group relative flex h-[70px] cursor-pointer flex-col justify-between rounded-lg border p-1.5 transition ${
                     isSelected
                       ? 'border-white bg-white/10'
                       : isHoliday
-                        ? 'border-rose-500/30 bg-rose-950/20'
+                        ? 'border-rose-500/40 bg-rose-950/20'
                         : entry
                           ? 'border-white/15 bg-[#0F1218] hover:border-white/30'
                           : isWeekend
@@ -516,7 +497,7 @@ export function SalaryView({
                     <span className={`text-xs font-semibold ${isHoliday ? 'text-rose-300' : 'text-white'}`}>
                       {day}
                     </span>
-                    <div className="flex items-center gap-1">
+                    <div className="flex items-center gap-0.5">
                       <span className="rounded bg-white/5 px-1 text-[9px] text-[#64748B]">
                         {payPeriod === 'biweekly' ? `Q${pIdx}` : payPeriod === 'weekly' ? `S${pIdx}` : 'M'}
                       </span>
@@ -538,15 +519,15 @@ export function SalaryView({
                     </div>
                   </div>
 
-                  {isHoliday ? (
-                    <span className="text-[10px] font-medium text-rose-300">Feriado</span>
-                  ) : entry ? (
-                    <div>
-                      <p className="text-sm font-bold leading-tight text-emerald-400">{entry.hours}h</p>
-                      <p className="truncate text-[9px] text-[#94A3B8]">
-                        {entry.inTime}–{entry.outTime}
-                      </p>
+                  {entry ? (
+                    <div className="flex items-baseline justify-between gap-1">
+                      <span className="text-xs font-bold text-emerald-400">{entry.hours}h</span>
+                      <span className="truncate text-[9px] text-[#94A3B8]">
+                        {isHoliday ? 'Feriado' : `${entry.inTime.slice(0, 2)}–${entry.outTime.slice(0, 2)}`}
+                      </span>
                     </div>
+                  ) : isHoliday ? (
+                    <span className="text-[10px] font-medium text-rose-300">Feriado</span>
                   ) : (
                     <span className="text-[10px] text-[#475569]">—</span>
                   )}
@@ -556,7 +537,7 @@ export function SalaryView({
           </div>
 
           {selectedDay !== null && (
-            <div className="rounded-lg border border-white/15 bg-[#0F1218] p-3 space-y-2.5">
+            <div className="rounded-lg border border-white/15 bg-[#0F1218] p-2.5 space-y-2">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-semibold text-white">
                   Día {selectedDay} de {es.app.monthNames[month - 1]}
@@ -565,21 +546,20 @@ export function SalaryView({
                   <button
                     type="button"
                     onClick={() => handleToggleHolidayClick(selectedDay)}
-                    className="rounded border border-rose-500/30 px-2 py-0.5 text-[11px] text-rose-300"
+                    className="rounded border border-rose-500/30 px-2 py-0.5 text-[10px] text-rose-300"
                   >
-                    {activeHolidays.includes(selectedDay) ? 'Quitar feriado' : 'Marcar feriado'}
+                    {activeHolidays.includes(selectedDay) ? 'Quitar feriado' : 'Feriado'}
                   </button>
                   <button
                     type="button"
                     onClick={() => removeDayEntry(selectedDay)}
                     className="text-rose-400 hover:text-rose-300"
-                    title="Borrar horas del día"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
                 </div>
               </div>
-              <div className="grid grid-cols-4 gap-2">
+              <div className="grid grid-cols-4 gap-1.5">
                 <input
                   type="time"
                   value={dayIn}
@@ -605,25 +585,10 @@ export function SalaryView({
                   onChange={(e) => setDayHours(e.target.value)}
                   className="rounded border border-white/10 bg-[#171B24] px-2 py-1 text-xs text-white"
                 />
-                <input
-                  value={dayNotes}
-                  onChange={(e) => setDayNotes(e.target.value)}
-                  placeholder="Nota..."
-                  className="rounded border border-white/10 bg-[#171B24] px-2 py-1 text-xs text-white"
-                />
-              </div>
-              <div className="flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setSelectedDay(null)}
-                  className="rounded px-2.5 py-1 text-xs text-[#94A3B8]"
-                >
-                  {es.app.cancel}
-                </button>
                 <button
                   type="button"
                   onClick={saveDayEntry}
-                  className="rounded px-3 py-1 text-xs font-medium text-white"
+                  className="rounded px-2 py-1 text-xs font-medium text-white"
                   style={{ backgroundColor: accent.hex }}
                 >
                   {es.app.save}
@@ -633,17 +598,17 @@ export function SalaryView({
           )}
         </section>
 
-        {/* Tablita de Suma / Liquidación Final al costado */}
-        <aside className="lg:col-span-5 space-y-4">
+        {/* Columna derecha compacta: Facturaciones + Trabajos aparte en fila */}
+        <aside className="lg:col-span-5 space-y-2.5">
           {periodRows.map((row) => (
             <div
               key={row.pIdx}
-              className="rounded-xl border border-white/10 bg-[#171B24] p-4 space-y-3"
+              className="rounded-xl border border-white/10 bg-[#171B24] p-3 space-y-2"
             >
-              <div className="flex items-center justify-between border-b border-white/10 pb-2">
-                <h2 className="text-sm font-semibold text-white">{row.label}</h2>
-                <div className="flex items-center gap-1.5">
-                  <span className="text-[11px] text-[#94A3B8]">$/h:</span>
+              <div className="flex items-center justify-between border-b border-white/10 pb-1.5">
+                <h2 className="text-xs font-semibold text-white">{row.label}</h2>
+                <div className="flex items-center gap-1">
+                  <span className="text-[10px] text-[#94A3B8]">$/h:</span>
                   <input
                     type="number"
                     value={row.effectiveRate}
@@ -653,15 +618,15 @@ export function SalaryView({
                         setSimRates((prev) => ({ ...prev, [row.pIdx]: val }));
                       } else {
                         onUpdatePeriodSettlement(row.pIdx, { hourlyRate: val });
+                        onChangeHourlyRate(val);
                       }
                     }}
-                    className="w-24 rounded border border-white/10 bg-[#0F1218] px-2 py-0.5 text-right text-xs text-white"
+                    className="w-20 rounded border border-white/10 bg-[#0F1218] px-1.5 py-0.5 text-right text-xs text-white"
                   />
                 </div>
               </div>
 
-              {/* Tabla de suma */}
-              <div className="space-y-1.5 text-xs">
+              <div className="space-y-1 text-xs">
                 <div className="flex items-center justify-between text-[#E2E8F0]">
                   <span>
                     <Clock className="mr-1 inline h-3 w-3 text-[#94A3B8]" />
@@ -692,12 +657,12 @@ export function SalaryView({
                 })}
 
                 {addingItemPeriod === row.pIdx ? (
-                  <form onSubmit={(e) => handleAddInlineItem(row.pIdx, e)} className="space-y-2 rounded-lg border border-white/10 bg-[#0F1218] p-2.5 mt-1">
-                    <div className="flex gap-1.5">
+                  <form onSubmit={(e) => handleAddInlineItem(row.pIdx, e)} className="space-y-1.5 rounded-lg border border-white/10 bg-[#0F1218] p-2 mt-1">
+                    <div className="flex gap-1">
                       <button
                         type="button"
                         onClick={() => setAddKind('manual')}
-                        className={`flex-1 rounded px-2 py-1 text-[11px] font-medium ${
+                        className={`flex-1 rounded px-2 py-0.5 text-[10px] font-medium ${
                           addKind === 'manual' ? 'bg-white/15 text-white' : 'text-[#94A3B8]'
                         }`}
                       >
@@ -706,24 +671,31 @@ export function SalaryView({
                       <button
                         type="button"
                         onClick={() => setAddKind('monotributo')}
-                        className={`flex-1 rounded px-2 py-1 text-[11px] font-medium ${
+                        className={`flex-1 rounded px-2 py-0.5 text-[10px] font-medium ${
                           addKind === 'monotributo' ? 'bg-white/15 text-white' : 'text-[#94A3B8]'
                         }`}
                       >
                         Monotributo (auto)
                       </button>
+                      <button
+                        type="button"
+                        onClick={() => setAddingItemPeriod(null)}
+                        className="px-1 text-[#94A3B8] hover:text-white"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
                     </div>
 
                     {addKind === 'monotributo' ? (
-                      <div className="space-y-1.5">
+                      <div className="space-y-1">
                         {monoLoading ? (
-                          <span className="text-[11px] text-[#94A3B8]">Consultando ARCA...</span>
+                          <span className="text-[10px] text-[#94A3B8]">Consultando ARCA...</span>
                         ) : (
                           <>
                             <select
                               value={selectedIibbProv}
                               onChange={(e) => setSelectedIibbProv(e.target.value as IibbProvinceId)}
-                              className="w-full rounded border border-white/10 bg-[#171B24] px-2 py-1 text-xs text-white"
+                              className="w-full rounded border border-white/10 bg-[#171B24] px-2 py-1 text-[11px] text-white"
                             >
                               {IIBB_PROVINCES.map((p) => (
                                 <option key={p.id} value={p.id}>
@@ -731,18 +703,17 @@ export function SalaryView({
                                 </option>
                               ))}
                             </select>
-                            <div className="flex gap-1.5">
+                            <div className="flex gap-1">
                               <select
                                 value={selectedMonoCat}
                                 onChange={(e) => setSelectedMonoCat(e.target.value)}
-                                className="flex-1 rounded border border-white/10 bg-[#171B24] px-2 py-1 text-xs text-white"
+                                className="flex-1 rounded border border-white/10 bg-[#171B24] px-2 py-1 text-[11px] text-white"
                               >
                                 {monoCats.map((c) => {
                                   const iibb = getIibbForCategory(selectedIibbProv, c.categoria);
                                   return (
                                     <option key={c.categoria} value={c.categoria}>
                                       Cat. {c.categoria} — {fmt(c.total + iibb)}
-                                      {iibb > 0 ? ` (ARCA ${fmt(c.total)} + IIBB ${fmt(iibb)})` : ''}
                                     </option>
                                   );
                                 })}
@@ -750,10 +721,10 @@ export function SalaryView({
                               <button
                                 type="submit"
                                 disabled={monoCats.length === 0}
-                                className="rounded px-3 py-1 text-xs font-medium text-white disabled:opacity-50"
+                                className="rounded px-2.5 py-1 text-[11px] font-medium text-white disabled:opacity-50"
                                 style={{ backgroundColor: accent.hex }}
                               >
-                                Agregar
+                                OK
                               </button>
                             </div>
                           </>
@@ -765,12 +736,12 @@ export function SalaryView({
                           value={newItemName}
                           onChange={(e) => setNewItemName(e.target.value)}
                           placeholder="Concepto"
-                          className="flex-1 rounded border border-white/10 bg-[#171B24] px-2 py-1 text-xs text-white"
+                          className="flex-1 rounded border border-white/10 bg-[#171B24] px-2 py-1 text-[11px] text-white"
                         />
                         <select
                           value={newItemMode}
                           onChange={(e) => setNewItemMode(e.target.value as 'fixed' | 'percent')}
-                          className="rounded border border-white/10 bg-[#171B24] px-1.5 py-1 text-xs text-white"
+                          className="rounded border border-white/10 bg-[#171B24] px-1 py-1 text-[11px] text-white"
                         >
                           <option value="fixed">$</option>
                           <option value="percent">%</option>
@@ -781,11 +752,11 @@ export function SalaryView({
                           value={newItemVal}
                           onChange={(e) => setNewItemVal(e.target.value)}
                           placeholder="0"
-                          className="w-20 rounded border border-white/10 bg-[#171B24] px-2 py-1 text-xs text-white"
+                          className="w-16 rounded border border-white/10 bg-[#171B24] px-2 py-1 text-[11px] text-white"
                         />
                         <button
                           type="submit"
-                          className="rounded px-2.5 py-1 text-xs font-medium text-white"
+                          className="rounded px-2 py-1 text-[11px] font-medium text-white"
                           style={{ backgroundColor: accent.hex }}
                         >
                           OK
@@ -799,29 +770,28 @@ export function SalaryView({
                     onClick={() => setAddingItemPeriod(row.pIdx)}
                     className="inline-flex items-center gap-1 text-[11px] text-[#94A3B8] hover:text-white"
                   >
-                    <Plus className="h-3 w-3" /> Agregar adicional a {row.label}
+                    <Plus className="h-3 w-3" /> Agregar adicional
                   </button>
                 )}
 
-                <div className="border-t border-white/10 pt-2 flex items-center justify-between text-sm font-semibold text-white">
+                <div className="border-t border-white/10 pt-1.5 flex items-center justify-between text-xs font-semibold text-white">
                   <span>Total a facturar</span>
                   <span className="font-mono">{fmt(row.totalToInvoice)}</span>
                 </div>
               </div>
 
-              {/* Botón Facturado */}
               {!isFutureMonth && (
                 <button
                   type="button"
                   onClick={() => onInvoicePeriod(row.pIdx, row.totalToInvoice)}
-                  className={`w-full flex items-center justify-center gap-2 rounded-lg py-2 text-xs font-semibold transition ${
+                  className={`w-full flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-semibold transition ${
                     row.settlement.invoiced
                       ? 'border border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
                       : 'text-white'
                   }`}
                   style={!row.settlement.invoiced ? { backgroundColor: accent.hex } : undefined}
                 >
-                  <CheckCircle2 className="h-4 w-4" />
+                  <CheckCircle2 className="h-3.5 w-3.5" />
                   {row.settlement.invoiced
                     ? `Facturado (${fmt(row.settlement.invoicedAmount ?? row.totalToInvoice)})`
                     : `Facturar ${fmt(row.totalToInvoice)}`}
@@ -830,54 +800,25 @@ export function SalaryView({
             </div>
           ))}
 
-          {!isFutureMonth && periodRows.some((r) => r.settlement.invoiced) && (
-            <button
-              type="button"
-              onClick={() =>
-                onNavigateMonth(nextMonthDate.getFullYear(), nextMonthDate.getMonth() + 1)
-              }
-              className="w-full rounded-xl border border-sky-500/30 bg-sky-500/10 py-2.5 text-xs font-medium text-sky-300 hover:bg-sky-500/20"
-            >
-              Ver proyección de {es.app.monthNames[nextMonthDate.getMonth()]} →
-            </button>
-          )}
-        </aside>
-      </div>
+          {/* Trabajos aparte abajo de las facturaciones, compacto y en fila */}
+          <div className="rounded-xl border border-white/10 bg-[#171B24] p-3 space-y-2">
+            <h2 className="text-xs font-semibold text-white">{es.salary.sideJobsTitle}</h2>
 
-      {/* Trabajos aparte (no suman a facturación) + Histórico */}
-      <div className="grid gap-5 lg:grid-cols-2">
-        <section className="rounded-xl border border-white/10 bg-[#171B24] p-4 space-y-3">
-          <h2 className="text-sm font-semibold text-white">{es.salary.sideJobsTitle}</h2>
-
-          <form onSubmit={handleAddSideJobSubmit} className="space-y-2 rounded-lg border border-white/10 bg-[#0F1218] p-3">
-            <div className="grid gap-2 sm:grid-cols-2">
+            <form onSubmit={handleAddSideJobSubmit} className="flex flex-wrap items-center gap-1.5">
               <input
                 value={sjDesc}
                 onChange={(e) => setSjDesc(e.target.value)}
-                placeholder="Trabajo o cliente (ej. Soporte Estudio Sur)"
-                className="rounded-lg border border-white/10 bg-[#171B24] px-2.5 py-1.5 text-xs text-white"
+                placeholder="Trabajo / cliente..."
+                className="min-w-[110px] flex-1 rounded-md border border-white/10 bg-[#0F1218] px-2 py-1 text-[11px] text-white"
               />
-              <div className="flex gap-1.5">
-                <select
-                  value={sjRateType}
-                  onChange={(e) => setSjRateType(e.target.value as 'fixed' | 'hourly')}
-                  className="flex-1 rounded-lg border border-white/10 bg-[#171B24] px-2 py-1.5 text-xs text-white"
-                >
-                  <option value="fixed">Monto fijo</option>
-                  <option value="hourly">Por horas</option>
-                </select>
-                <select
-                  value={sjCurrency}
-                  onChange={(e) => setSjCurrency(e.target.value as 'ARS' | 'USD')}
-                  className="w-20 rounded-lg border border-white/10 bg-[#171B24] px-2 py-1.5 text-xs text-white"
-                >
-                  <option value="ARS">ARS</option>
-                  <option value="USD">USD</option>
-                </select>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={sjRateType}
+                onChange={(e) => setSjRateType(e.target.value as 'fixed' | 'hourly')}
+                className="rounded-md border border-white/10 bg-[#0F1218] px-1.5 py-1 text-[11px] text-white"
+              >
+                <option value="fixed">Fijo</option>
+                <option value="hourly">Hs</option>
+              </select>
               {sjRateType === 'hourly' && (
                 <input
                   type="number"
@@ -885,93 +826,218 @@ export function SalaryView({
                   min={0}
                   value={sjHours}
                   onChange={(e) => setSjHours(e.target.value)}
-                  placeholder="Horas"
-                  className="w-24 rounded-lg border border-white/10 bg-[#171B24] px-2.5 py-1.5 text-xs text-white"
+                  placeholder="Hs"
+                  className="w-12 rounded-md border border-white/10 bg-[#0F1218] px-1.5 py-1 text-[11px] text-white"
                 />
               )}
+              <select
+                value={sjCurrency}
+                onChange={(e) => setSjCurrency(e.target.value as 'ARS' | 'USD')}
+                className="rounded-md border border-white/10 bg-[#0F1218] px-1.5 py-1 text-[11px] text-white"
+              >
+                <option value="ARS">ARS</option>
+                <option value="USD">USD</option>
+              </select>
               <input
                 type="number"
                 step="0.01"
                 min={0}
                 value={sjRateOrAmount}
                 onChange={(e) => setSjRateOrAmount(e.target.value)}
-                placeholder={sjRateType === 'hourly' ? 'Valor por hora' : 'Monto total'}
-                className="flex-1 rounded-lg border border-white/10 bg-[#171B24] px-2.5 py-1.5 text-xs text-white"
+                placeholder={sjRateType === 'hourly' ? '$/h' : 'Monto'}
+                className="w-20 rounded-md border border-white/10 bg-[#0F1218] px-2 py-1 text-[11px] text-white"
               />
               <button
                 type="submit"
-                className="rounded-lg px-3 py-1.5 text-xs font-medium text-white"
+                className="rounded-md px-2.5 py-1 text-[11px] font-medium text-white"
                 style={{ backgroundColor: accent.hex }}
               >
-                Guardar trabajo
+                +
               </button>
-            </div>
-          </form>
+            </form>
 
-          <div className="space-y-2 text-xs">
-            {sideJobEntries.map((e) => (
-              <div
-                key={e.id}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/10 bg-[#0F1218] px-3 py-2"
-              >
-                <div>
-                  <p className="font-medium text-white">{e.description}</p>
-                  <p className="text-[11px] text-[#64748B]">
-                    {e.rateType === 'hourly' ? `${e.hours} hs × ${fmt(e.hourlyRate, e.currency)}` : 'Monto fijo'} · {e.currency}
-                  </p>
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className="font-semibold text-white">{fmt(e.amount, e.currency)}</span>
-                  <button
-                    type="button"
-                    onClick={() => onToggleSideJobCollected(e.id)}
-                    className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium ${
-                      e.collected
-                        ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
-                        : 'border-white/15 bg-white/5 text-white hover:bg-white/10'
-                    }`}
-                  >
-                    {e.collected ? 'Cobrado ✓' : 'Cobrar'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onDeleteSideJobEntry(e.id)}
-                    className="text-rose-400/70 hover:text-rose-300"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        </section>
-
-        <section className="rounded-xl border border-white/10 bg-[#171B24] p-4 space-y-3">
-          <h2 className="text-sm font-semibold text-white">Histórico de facturaciones</h2>
-          {Object.keys(salaryHistory).length === 0 ? (
-            <p className="text-xs text-[#94A3B8]">
-              Todavía no hay períodos facturados guardados en el histórico.
-            </p>
-          ) : (
-            <div className="space-y-2 text-xs">
-              {Object.values(salaryHistory)
-                .sort((a, b) => b.monthKey.localeCompare(a.monthKey))
-                .map((snap) => (
+            {sideJobEntries.length > 0 && (
+              <div className="max-h-24 overflow-y-auto space-y-1 text-[11px]">
+                {sideJobEntries.map((e) => (
                   <div
-                    key={snap.monthKey}
-                    className="flex items-center justify-between rounded-lg border border-white/10 bg-[#0F1218] px-3 py-2"
+                    key={e.id}
+                    className="flex items-center justify-between gap-2 rounded bg-[#0F1218] px-2.5 py-1"
                   >
-                    <div>
-                      <p className="font-medium text-white">{snap.monthKey}</p>
-                      <p className="text-[11px] text-[#64748B]">{snap.totalHours} hs facturadas</p>
+                    <span className="truncate text-white">{e.description}</span>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span className="font-mono text-[#E2E8F0]">{fmt(e.amount, e.currency)}</span>
+                      <button
+                        type="button"
+                        onClick={() => onToggleSideJobCollected(e.id)}
+                        className={`rounded border px-2 py-0.5 text-[10px] font-medium ${
+                          e.collected
+                            ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                            : 'border-white/15 bg-white/5 text-white'
+                        }`}
+                      >
+                        {e.collected ? 'Cobrado ✓' : 'Cobrar'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onDeleteSideJobEntry(e.id)}
+                        className="text-rose-400/70 hover:text-rose-300"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
                     </div>
-                    <p className="font-semibold text-emerald-400">{fmt(snap.totalInvoiced)}</p>
                   </div>
                 ))}
-            </div>
+              </div>
+            )}
+          </div>
+
+          {!isFutureMonth && periodRows.some((r) => r.settlement.invoiced) && (
+            <button
+              type="button"
+              onClick={() =>
+                onNavigateMonth(nextMonthDate.getFullYear(), nextMonthDate.getMonth() + 1)
+              }
+              className="w-full rounded-lg border border-sky-500/30 bg-sky-500/10 py-1.5 text-xs font-medium text-sky-300 hover:bg-sky-500/20"
+            >
+              Ver proyección de {es.app.monthNames[nextMonthDate.getMonth()]} →
+            </button>
           )}
-        </section>
+        </aside>
       </div>
+
+      {/* Modal Configurar Sueldo */}
+      {showConfigModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
+          <div className="w-full max-w-md rounded-2xl border border-white/10 bg-[#171B24] p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-semibold text-white">Configuración de sueldo</h3>
+              <button
+                type="button"
+                onClick={() => setShowConfigModal(false)}
+                className="text-[#94A3B8] hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <div>
+                <label className="mb-1 block text-xs text-[#94A3B8]">{es.salary.payPeriodLabel}</label>
+                <select
+                  value={payPeriod}
+                  onChange={(e) => onChangePayPeriod(e.target.value as PayPeriodType)}
+                  className="w-full rounded-lg border border-white/10 bg-[#0F1218] px-3 py-2 text-sm text-white"
+                >
+                  <option value="biweekly">{es.salary.periods.biweekly}</option>
+                  <option value="weekly">{es.salary.periods.weekly}</option>
+                  <option value="monthly">{es.salary.periods.monthly}</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs text-[#94A3B8]">Precio hora base</label>
+                <input
+                  type="number"
+                  value={hourlyRate}
+                  onChange={(e) => onChangeHourlyRate(Number(e.target.value) || 0)}
+                  className="w-full rounded-lg border border-white/10 bg-[#0F1218] px-3 py-2 text-sm text-white"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs text-[#94A3B8]">Horario habitual</label>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="time"
+                    value={defaultStartTime}
+                    onChange={(e) => onChangeDefaultTimes(e.target.value, defaultEndTime)}
+                    className="flex-1 rounded-lg border border-white/10 bg-[#0F1218] px-3 py-2 text-sm text-white"
+                  />
+                  <span className="text-xs text-[#64748B]">a</span>
+                  <input
+                    type="time"
+                    value={defaultEndTime}
+                    onChange={(e) => onChangeDefaultTimes(defaultStartTime, e.target.value)}
+                    className="flex-1 rounded-lg border border-white/10 bg-[#0F1218] px-3 py-2 text-sm text-white"
+                  />
+                </div>
+              </div>
+
+              <label className="flex items-center gap-2 pt-1 text-xs text-[#CBD5E1] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={includeHolidaysInAuto}
+                  onChange={(e) => onChangeIncludeHolidays(e.target.checked)}
+                  className="rounded border-white/20 bg-[#0F1218]"
+                />
+                Incluir feriados en la carga automática de horas
+              </label>
+            </div>
+
+            <div className="flex items-center justify-between pt-2">
+              <button
+                type="button"
+                onClick={() => {
+                  handleLoadWorkingDays();
+                  setShowConfigModal(false);
+                }}
+                className="rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 text-xs text-white hover:bg-white/10"
+              >
+                Recargar días hábiles
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowConfigModal(false)}
+                className="rounded-lg px-4 py-1.5 text-xs font-medium text-white"
+                style={{ backgroundColor: accent.hex }}
+              >
+                Listo
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Histórico de Facturaciones */}
+      {showHistoryModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
+          <div className="w-full max-w-md rounded-2xl border border-white/10 bg-[#171B24] p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-semibold text-white">Histórico de facturaciones</h3>
+              <button
+                type="button"
+                onClick={() => setShowHistoryModal(false)}
+                className="text-[#94A3B8] hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {Object.keys(salaryHistory).length === 0 ? (
+              <p className="text-xs text-[#94A3B8]">
+                Todavía no hay períodos facturados guardados en el histórico.
+              </p>
+            ) : (
+              <div className="max-h-80 overflow-y-auto space-y-2 text-xs">
+                {Object.values(salaryHistory)
+                  .sort((a, b) => b.monthKey.localeCompare(a.monthKey))
+                  .map((snap) => (
+                    <div
+                      key={snap.monthKey}
+                      className="flex items-center justify-between rounded-lg border border-white/10 bg-[#0F1218] px-3 py-2.5"
+                    >
+                      <div>
+                        <p className="font-medium text-white">{snap.monthKey}</p>
+                        <p className="text-[11px] text-[#64748B]">{snap.totalHours} hs facturadas</p>
+                      </div>
+                      <p className="font-semibold text-emerald-400">{fmt(snap.totalInvoiced)}</p>
+                    </div>
+                  ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
