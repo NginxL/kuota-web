@@ -112,6 +112,37 @@ describe('resolveCardDatesForMonth', () => {
     expect(dueDate.getMonth()).toBe(11); // December
     expect(dueDate.getDate()).toBe(9);
   });
+
+  it('supports penultimate (-2) weekday ordinal across 4-week and 5-week months', () => {
+    const nov = resolveCardDatesForMonth(
+      {
+        dueDay: 1,
+        closingDay: null,
+        closingRuleType: 'nth_weekday',
+        closingOrdinal: -2,
+        closingWeekday: 4, // Thursday
+        dueOffsetDays: 0,
+      },
+      2026,
+      11,
+    );
+    const dec = resolveCardDatesForMonth(
+      {
+        dueDay: 1,
+        closingDay: null,
+        closingRuleType: 'nth_weekday',
+        closingOrdinal: -2,
+        closingWeekday: 4, // Thursday
+        dueOffsetDays: 0,
+      },
+      2026,
+      12,
+    );
+    // Nov 2026 has 4 Thursdays -> penultimate is 3rd Thursday (Nov 19)
+    expect(nov.closingDate?.getDate()).toBe(19);
+    // Dec 2026 has 5 Thursdays -> penultimate is 4th Thursday (Dec 24)
+    expect(dec.closingDate?.getDate()).toBe(24);
+  });
 });
 
 describe('summarizeCardInstallments', () => {

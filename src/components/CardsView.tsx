@@ -41,6 +41,7 @@ const ORDINAL_LABELS: Record<number, string> = {
   2: '2do',
   3: '3er',
   4: '4to',
+  '-2': 'Penúltimo',
   '-1': 'Último',
 };
 
@@ -643,6 +644,7 @@ export function CardsView({ year, month, isDemo, accent, onCardsChanged }: Cards
                         <option value={2}>2do</option>
                         <option value={3}>3er</option>
                         <option value={4}>4to</option>
+                        <option value={-2}>Penúltimo</option>
                         <option value={-1}>Último</option>
                       </select>
                     </label>

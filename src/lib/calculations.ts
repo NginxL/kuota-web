@@ -106,7 +106,7 @@ export interface CardBillingRule {
   dueDay: number;
   closingDay?: number | null;
   closingRuleType?: ClosingRuleType;
-  closingOrdinal?: number | null; // 1..4 or -1 (last)
+  closingOrdinal?: number | null; // 1..4, -2 (penultimate) or -1 (last)
   closingWeekday?: number | null; // 0=Sun..6=Sat
   dueOffsetDays?: number | null; // e.g. 13 calendar days for BNA
 }
@@ -117,11 +117,11 @@ export interface ResolvedCardDates {
 }
 
 function getNthWeekdayOfMonth(year: number, month: number, ordinal: number, weekday: number): Date {
-  // month is 1-12
-  if (ordinal === -1) {
+  // month is 1-12; negative ordinals count from end (-1 = last, -2 = penultimate)
+  if (ordinal < 0) {
     const lastDay = new Date(year, month, 0);
     const diff = (lastDay.getDay() - weekday + 7) % 7;
-    return new Date(year, month - 1, lastDay.getDate() - diff);
+    return new Date(year, month - 1, lastDay.getDate() - diff + (ordinal + 1) * 7);
   }
   const firstDay = new Date(year, month - 1, 1);
   const offset = (weekday - firstDay.getDay() + 7) % 7;
