@@ -126,6 +126,7 @@ export function CardsView({ year, month, isDemo, accent, onCardsChanged }: Cards
   const [formColor, setFormColor] = useState('#10B981');
   const [formNetwork, setFormNetwork] = useState<CardNetwork>('visa');
   const [formError, setFormError] = useState<string | null>(null);
+  const [confirmDeleteCard, setConfirmDeleteCard] = useState(false);
 
   useEffect(() => {
     if (isDemo || !supabase) return;
@@ -306,6 +307,34 @@ export function CardsView({ year, month, isDemo, accent, onCardsChanged }: Cards
       setMethods((prev) => [...prev, { id: data.id as string, ...payloadFields }]);
     }
     setModalOpen(false);
+    onCardsChanged?.();
+  };
+
+  const handleDeleteCard = async () => {
+    if (!editingMethod) return;
+    if (isDemo || !supabase) {
+      setMethods((prev) => prev.filter((m) => m.id !== editingMethod.id));
+      setModalOpen(false);
+      setConfirmDeleteCard(false);
+      onCardsChanged?.();
+      return;
+    }
+
+    const { error } = await supabase.from('payment_methods').delete().eq('id', editingMethod.id);
+    if (error) {
+      // Soft-delete when card has historical expense plans (on delete restrict)
+      const { error: archiveErr } = await supabase
+        .from('payment_methods')
+        .update({ is_active: false })
+        .eq('id', editingMethod.id);
+      if (archiveErr) {
+        setFormError(archiveErr.message);
+        return;
+      }
+    }
+    setMethods((prev) => prev.filter((m) => m.id !== editingMethod.id));
+    setModalOpen(false);
+    setConfirmDeleteCard(false);
     onCardsChanged?.();
   };
 
@@ -633,13 +662,33 @@ export function CardsView({ year, month, isDemo, accent, onCardsChanged }: Cards
 
             {formError && <p className="text-xs text-rose-400">{formError}</p>}
 
-            <button
-              type="submit"
-              style={{ backgroundColor: accent.hex }}
-              className="w-full rounded-lg py-2 text-xs font-semibold text-[#0B1215] hover:opacity-90"
-            >
-              Guardar
-            </button>
+            <div className="flex gap-2">
+              {editingMethod && !confirmDeleteCard && (
+                <button
+                  type="button"
+                  onClick={() => setConfirmDeleteCard(true)}
+                  className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs font-medium text-rose-300 hover:bg-rose-500/20"
+                >
+                  Eliminar
+                </button>
+              )}
+              {editingMethod && confirmDeleteCard && (
+                <button
+                  type="button"
+                  onClick={handleDeleteCard}
+                  className="rounded-lg bg-rose-600 px-3 py-2 text-xs font-semibold text-white hover:bg-rose-500"
+                >
+                  Confirmar baja
+                </button>
+              )}
+              <button
+                type="submit"
+                style={{ backgroundColor: accent.hex }}
+                className="flex-1 rounded-lg py-2 text-xs font-semibold text-[#0B1215] hover:opacity-90"
+              >
+                Guardar
+              </button>
+            </div>
           </form>
         </div>
       )}
