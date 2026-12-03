@@ -1,5 +1,17 @@
 import { useMemo, useState } from 'react';
-import { Check, CheckCircle2, Circle, Pencil, Plus, RefreshCw, Trash2, TrendingUp, X } from 'lucide-react';
+import {
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  Circle,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Trash2,
+  TrendingUp,
+  X,
+} from 'lucide-react';
 import { es } from '../i18n/es';
 import {
   estimateIndexedAdjustment,
@@ -110,6 +122,7 @@ export function PaymentsView({
   const [kindFilter, setKindFilter] = useState<'all' | ExpenseKind>('all');
   const [spaceFilter, setSpaceFilter] = useState<'all' | 'personal' | string>('all');
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
+  const [collapsedOverrides, setCollapsedOverrides] = useState<Record<string, boolean>>({});
 
   // Inline creation row per group key ('no-card' or card.id)
   const [addingInGroupKey, setAddingInGroupKey] = useState<string | null>(null);
@@ -239,6 +252,7 @@ export function PaymentsView({
   }, [sortedCards, rows, year, month, spaceFilter]);
 
   const openInlineAdd = (groupKey: string, cardId: string | null) => {
+    setCollapsedOverrides((prev) => ({ ...prev, [groupKey]: false }));
     setAddingInGroupKey(groupKey);
     setNewDesc('');
     setNewDate(new Date().toISOString().slice(0, 10));
@@ -282,7 +296,8 @@ export function PaymentsView({
   };
 
   const saveEditRow = (row: UnifiedPaymentRow) => {
-    const numAmt = Number(editAmount);
+    const normalized = editAmount.replace(/\s/g, '').replace(',', '.');
+    const numAmt = Number(normalized);
     if (!editDesc.trim() || !Number.isFinite(numAmt)) return;
     onUpdateExpense({
       planId: row.plan.id,
@@ -383,6 +398,9 @@ export function PaymentsView({
           const total = group.items.reduce((acc, i) => acc + i.amount, 0);
           const allPaid = group.items.length > 0 && group.items.every((i) => i.isPaid);
           const isAddingHere = addingInGroupKey === group.key;
+          const isCollapsed =
+            !isAddingHere &&
+            (collapsedOverrides[group.key] ?? (group.items.length === 0 || allPaid));
 
           return (
             <section
@@ -394,7 +412,7 @@ export function PaymentsView({
                   : undefined
               }
             >
-              {/* Cabecera de tarjeta */}
+              {/* Cabecera de tarjeta (colapsable) */}
               <header
                 className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 px-4 py-2.5"
                 style={
@@ -403,10 +421,29 @@ export function PaymentsView({
                     : undefined
                 }
               >
-                <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCollapsedOverrides((prev) => ({
+                      ...prev,
+                      [group.key]: !isCollapsed,
+                    }))
+                  }
+                  className="flex items-center gap-2 text-left hover:opacity-85"
+                >
+                  {isCollapsed ? (
+                    <ChevronRight className="h-4 w-4 text-[#94A3B8]" />
+                  ) : (
+                    <ChevronDown className="h-4 w-4 text-[#94A3B8]" />
+                  )}
                   <h2 className="text-sm font-semibold text-white">{group.title}</h2>
                   <span className="text-xs text-[#94A3B8]">{group.dueLabel}</span>
-                </div>
+                  {group.items.length > 0 && (
+                    <span className="rounded-full bg-white/5 px-2 py-0.5 text-[10px] text-[#94A3B8]">
+                      {group.items.length}
+                    </span>
+                  )}
+                </button>
 
                 <div className="flex items-center gap-2">
                   <span className="text-sm font-semibold text-white mr-1">{fmt(total)}</span>
@@ -433,6 +470,7 @@ export function PaymentsView({
               </header>
 
               {/* Tabla compacta */}
+              {!isCollapsed && (
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
                   <thead className="border-b border-white/5 bg-white/[0.02] text-[11px] text-[#64748B]">
@@ -481,7 +519,8 @@ export function PaymentsView({
                               <input
                                 value={editDesc}
                                 onChange={(e) => setEditDesc(e.target.value)}
-                                className="w-full rounded border border-white/15 bg-[#0F1218] px-2 py-1 text-xs text-white"
+                                onKeyDown={(e) => e.key === 'Enter' && saveEditRow(item)}
+                                className="w-full min-w-[120px] rounded border border-white/15 bg-[#0F1218] px-2 py-1 text-xs text-white"
                               />
                             ) : (
                               <div className="flex flex-wrap items-center gap-1.5">
@@ -556,11 +595,12 @@ export function PaymentsView({
                           <td className="px-3 py-2 text-right font-mono font-semibold text-white">
                             {isEditing ? (
                               <input
-                                type="number"
-                                step="0.01"
+                                type="text"
+                                inputMode="decimal"
                                 value={editAmount}
                                 onChange={(e) => setEditAmount(e.target.value)}
-                                className="w-28 rounded border border-white/15 bg-[#0F1218] px-2 py-1 text-right text-xs text-white"
+                                onKeyDown={(e) => e.key === 'Enter' && saveEditRow(item)}
+                                className="w-24 rounded border border-white/15 bg-[#0F1218] px-2 py-1 text-right text-xs text-white"
                               />
                             ) : (
                               fmt(item.amount)
@@ -731,6 +771,7 @@ export function PaymentsView({
                   </tbody>
                 </table>
               </div>
+              )}
             </section>
           );
         })}

@@ -407,6 +407,9 @@ export function AppShell({
   };
 
   const handleToggleCardPaid = (cardId: string | null, markPaid: boolean) => {
+    const affectedIds = state.installments
+      .filter((i) => i.year === year && i.month === month && i.paymentMethodId === cardId)
+      .map((i) => i.id);
     setState((prev) => ({
       ...prev,
       installments: prev.installments.map((i) =>
@@ -415,6 +418,13 @@ export function AppShell({
           : i,
       ),
     }));
+    if (!isDemo && supabase && affectedIds.length > 0) {
+      supabase
+        .from('expense_installments')
+        .update({ is_paid: markPaid })
+        .in('id', affectedIds)
+        .then(() => {});
+    }
   };
 
   const handleCreateExpense = (input: {
