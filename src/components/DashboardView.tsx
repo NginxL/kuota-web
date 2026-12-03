@@ -156,27 +156,19 @@ export function DashboardView({
           </p>
         </div>
 
-        <div className="rounded-xl border border-white/10 bg-[#171B24] p-4">
-          <p className="text-xs text-[#94A3B8]">Resto fin de mes (sin 2.ª quincena)</p>
-          <p
-            className={`mt-1 text-xl font-semibold ${
-              availableRemainder >= 0 ? 'text-emerald-300' : 'text-rose-400'
-            }`}
-          >
-            {fmt(availableRemainder)}
-          </p>
-          <p className="mt-1 text-[11px] text-[#64748B]">
-            {availableRemainder >= 0 ? 'Sobrante libre proyectado' : 'Faltante sin contar Q2'}
-          </p>
-        </div>
-
         <div className="rounded-xl border border-white/10 bg-[#171B24] p-4 space-y-2">
           <div>
-            <div className="flex items-center justify-between">
-              <p className="text-xs text-[#94A3B8]">2.ª quincena (próximo 1.º)</p>
-              <PiggyBank className="h-3.5 w-3.5 text-sky-400" />
-            </div>
-            <p className="mt-0.5 text-lg font-semibold text-sky-300">{fmt(currentMonthQ2Income)}</p>
+            <p className="text-xs text-[#94A3B8]">Resto fin de mes (sin 2.ª quincena)</p>
+            <p
+              className={`mt-1 text-xl font-semibold ${
+                availableRemainder >= 0 ? 'text-emerald-300' : 'text-rose-400'
+              }`}
+            >
+              {fmt(availableRemainder)}
+            </p>
+            <p className="mt-0.5 text-[11px] text-[#64748B]">
+              {availableRemainder >= 0 ? 'Sobrante libre proyectado' : 'Faltante sin contar Q2'}
+            </p>
           </div>
 
           <div className="border-t border-white/10 pt-2">
@@ -229,6 +221,17 @@ export function DashboardView({
               <p className="text-xs font-medium text-white">{fmt(effectivePreviousRemainder)}</p>
             )}
           </div>
+        </div>
+
+        <div className="rounded-xl border border-white/10 bg-[#171B24] p-4">
+          <div className="flex items-center justify-between">
+            <p className="text-xs text-[#94A3B8]">2.ª quincena (próximo 1.º)</p>
+            <PiggyBank className="h-3.5 w-3.5 text-sky-400" />
+          </div>
+          <p className="mt-1 text-xl font-semibold text-sky-300">{fmt(currentMonthQ2Income)}</p>
+          <p className="mt-1 text-[11px] text-[#64748B]">
+            Reservado para el 1.º del próximo mes
+          </p>
         </div>
       </div>
 
