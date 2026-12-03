@@ -229,6 +229,19 @@ export function PaymentsView({
       items: UnifiedPaymentRow[];
     }[] = [];
 
+    const noCardItems = rows
+      .filter((r) => r.effectiveCardId === null)
+      .sort((a, b) => Number(a.isPaid) - Number(b.isPaid));
+
+    list.push({
+      key: 'no-card',
+      title: es.payments.groupFixedNoCard,
+      dueLabel: 'Mensual',
+      colorHex: '#64748B',
+      cardId: null,
+      items: noCardItems,
+    });
+
     for (const card of sortedCards) {
       if (spaceFilter === 'personal' && card.spaceId) continue;
       if (spaceFilter !== 'all' && spaceFilter !== 'personal' && card.spaceId !== spaceFilter) {
@@ -248,19 +261,6 @@ export function PaymentsView({
         items,
       });
     }
-
-    const noCardItems = rows
-      .filter((r) => r.effectiveCardId === null)
-      .sort((a, b) => Number(a.isPaid) - Number(b.isPaid));
-
-    list.push({
-      key: 'no-card',
-      title: es.payments.groupFixedNoCard,
-      dueLabel: 'Mensual',
-      colorHex: '#64748B',
-      cardId: null,
-      items: noCardItems,
-    });
 
     return list;
   }, [sortedCards, rows, year, month, spaceFilter]);
