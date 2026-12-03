@@ -414,6 +414,7 @@ export async function loadKuotaFromSupabase(
     spaceInvitesRes,
     sharedBalancesRes,
     auditRes,
+    salaryMonthStatesRes,
   ] = await Promise.all([
     supabase.from('profiles').select('*').eq('id', userId).maybeSingle(),
     supabase.from('payment_spaces').select('*'),
@@ -435,6 +436,7 @@ export async function loadKuotaFromSupabase(
       .eq('month', month)
       .neq('user_id', userId),
     supabase.from('audit_logs').select('*').order('created_at', { ascending: false }).limit(20),
+    supabase.from('salary_month_states').select('*').eq('user_id', userId),
   ]);
 
   const partial: Partial<KuotaState> = {};
@@ -621,5 +623,58 @@ export async function loadKuotaFromSupabase(
     }));
   }
 
+  if (salaryMonthStatesRes.data && salaryMonthStatesRes.data.length > 0) {
+    const workEntriesByMonth: Record<string, WorkEntryRecord[]> = {};
+    const salaryPeriodsByMonth: Record<string, SalaryPeriodSettlement[]> = {};
+    const holidaysByMonth: Record<string, number[]> = {};
+    const salaryHistory: Record<string, SalaryMonthSnapshot> = {};
+
+    for (const row of salaryMonthStatesRes.data) {
+      const mk = String(row.month_key);
+      if (Array.isArray(row.entries)) {
+        workEntriesByMonth[mk] = row.entries as WorkEntryRecord[];
+      }
+      if (Array.isArray(row.periods)) {
+        salaryPeriodsByMonth[mk] = row.periods as SalaryPeriodSettlement[];
+      }
+      if (Array.isArray(row.holidays)) {
+        holidaysByMonth[mk] = row.holidays as number[];
+      }
+      if (row.snapshot && typeof row.snapshot === 'object') {
+        salaryHistory[mk] = row.snapshot as SalaryMonthSnapshot;
+      }
+    }
+
+    partial.workEntriesByMonth = workEntriesByMonth;
+    partial.salaryPeriodsByMonth = salaryPeriodsByMonth;
+    partial.holidaysByMonth = holidaysByMonth;
+    partial.salaryHistory = salaryHistory;
+  }
+
   return partial;
+}
+
+export async function saveSalaryMonthStateToSupabase(
+  userId: string,
+  monthKey: string,
+  payload: {
+    entries?: WorkEntryRecord[];
+    periods?: SalaryPeriodSettlement[];
+    holidays?: number[];
+    snapshot?: SalaryMonthSnapshot | null;
+  },
+): Promise<void> {
+  if (!supabase) return;
+  await supabase.from('salary_month_states').upsert(
+    {
+      user_id: userId,
+      month_key: monthKey,
+      entries: payload.entries ?? [],
+      periods: payload.periods ?? [],
+      holidays: payload.holidays ?? null,
+      snapshot: payload.snapshot ?? null,
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: 'user_id,month_key' },
+  );
 }

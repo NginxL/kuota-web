@@ -32,6 +32,7 @@ import {
   isFixedPlanActiveInMonth,
   isIncomeItemActiveInMonth,
   loadKuotaFromSupabase,
+  saveSalaryMonthStateToSupabase,
   type ExpenseKind,
   type IndexType,
   type KuotaState,
@@ -211,6 +212,22 @@ export function AppShell({
           ...loaded,
           profile: loaded.profile ? { ...prev.profile, ...loaded.profile } : prev.profile,
           incomeItems: mergedIncomeItems,
+          workEntriesByMonth: {
+            ...prev.workEntriesByMonth,
+            ...(loaded.workEntriesByMonth ?? {}),
+          },
+          salaryPeriodsByMonth: {
+            ...prev.salaryPeriodsByMonth,
+            ...(loaded.salaryPeriodsByMonth ?? {}),
+          },
+          holidaysByMonth: {
+            ...prev.holidaysByMonth,
+            ...(loaded.holidaysByMonth ?? {}),
+          },
+          salaryHistory: {
+            ...prev.salaryHistory,
+            ...(loaded.salaryHistory ?? {}),
+          },
           sideJobEntries:
             loaded.sideJobEntries && loaded.sideJobEntries.length > 0
               ? loaded.sideJobEntries
@@ -317,9 +334,21 @@ export function AppShell({
       const entries = state.workEntriesByMonth[key] ?? [];
       if (!state.profile.salaryEnabled && entries.length === 0) return 0;
 
-      const periodHours = entries
-        .filter((e) => getPeriodIndexForDay(e.day, state.profile.payPeriod) === periodIdx)
-        .reduce((acc, e) => acc + e.hours, 0);
+      const dailyHours =
+        calculateHoursFromTimes(state.profile.defaultStartTime, state.profile.defaultEndTime) || 10;
+      const periodHours =
+        entries.length > 0
+          ? entries
+              .filter((e) => getPeriodIndexForDay(e.day, state.profile.payPeriod) === periodIdx)
+              .reduce((acc, e) => acc + e.hours, 0)
+          : getWorkingDaysInMonth(
+              targetYear,
+              targetMonth,
+              state.profile.includeHolidaysInAuto
+                ? []
+                : (state.holidaysByMonth[key] ?? getDefaultArgentinaHolidays(targetMonth)),
+            ).filter((d) => getPeriodIndexForDay(d, state.profile.payPeriod) === periodIdx).length *
+            dailyHours;
       const rate = settlement?.hourlyRate ?? state.profile.defaultHourlyRate;
       const basePay = periodHours * rate;
       let itemsSum = 0;
@@ -359,7 +388,11 @@ export function AppShell({
     state.profile.salaryEnabled,
     state.profile.payPeriod,
     state.profile.defaultHourlyRate,
+    state.profile.defaultStartTime,
+    state.profile.defaultEndTime,
+    state.profile.includeHolidaysInAuto,
     state.profile.currency,
+    state.holidaysByMonth,
     state.incomeItems,
     state.sideJobEntries,
     state.sharedSpaceIncome,
@@ -515,17 +548,20 @@ export function AppShell({
           if (!uid || !supabase) return;
           supabase
             .from('expense_installments')
-            .insert({
-              id: newId,
-              plan_id: plan.id,
-              user_id: uid,
-              payment_method_id: effectiveCardId,
-              year,
-              month,
-              installment_number: 1,
-              amount: amt,
-              is_paid: true,
-            })
+            .upsert(
+              {
+                id: newId,
+                plan_id: plan.id,
+                user_id: uid,
+                payment_method_id: effectiveCardId,
+                year,
+                month,
+                installment_number: 1,
+                amount: amt,
+                is_paid: true,
+              },
+              { onConflict: 'plan_id,year,month,installment_number' },
+            )
             .then(() => {});
         });
       }
@@ -551,8 +587,15 @@ export function AppShell({
   };
 
   const handleToggleCardPaid = (cardId: string | null, markPaid: boolean) => {
+    const getEffectiveCardId = (inst: { planId: string; paymentMethodId: string | null }) => {
+      const override = state.fixedCardOverrides.find(
+        (o) => o.planId === inst.planId && o.year === year && o.month === month,
+      );
+      return override ? override.paymentMethodId : inst.paymentMethodId;
+    };
+
     const affectedIds = state.installments
-      .filter((i) => i.year === year && i.month === month && i.paymentMethodId === cardId)
+      .filter((i) => i.year === year && i.month === month && getEffectiveCardId(i) === cardId)
       .map((i) => i.id);
 
     const missingFixedInsts = markPaid
@@ -590,7 +633,7 @@ export function AppShell({
       ...prev,
       installments: [
         ...prev.installments.map((i) =>
-          i.year === year && i.month === month && i.paymentMethodId === cardId
+          i.year === year && i.month === month && getEffectiveCardId(i) === cardId
             ? { ...i, isPaid: markPaid }
             : i,
         ),
@@ -611,7 +654,7 @@ export function AppShell({
           if (!uid || !supabase) return;
           supabase
             .from('expense_installments')
-            .insert(
+            .upsert(
               missingFixedInsts.map((inst) => ({
                 id: inst.id,
                 plan_id: inst.planId,
@@ -623,6 +666,7 @@ export function AppShell({
                 amount: inst.amount,
                 is_paid: true,
               })),
+              { onConflict: 'plan_id,year,month,installment_number' },
             )
             .then(() => {});
         });
@@ -1220,16 +1264,34 @@ export function AppShell({
               periodSettlements={currentMonthSettlements}
               salaryHistory={state.salaryHistory}
               onSetMonthWorkEntries={(entries) =>
-                setState((prev) => ({
-                  ...prev,
-                  workEntriesByMonth: { ...prev.workEntriesByMonth, [monthKey]: entries },
-                }))
+                setState((prev) => {
+                  if (!isDemo && currentUserId) {
+                    saveSalaryMonthStateToSupabase(currentUserId, monthKey, {
+                      entries,
+                      periods: prev.salaryPeriodsByMonth[monthKey] ?? currentMonthSettlements,
+                      holidays: prev.holidaysByMonth[monthKey] ?? currentMonthHolidays,
+                      snapshot: prev.salaryHistory[monthKey] ?? null,
+                    });
+                  }
+                  return {
+                    ...prev,
+                    workEntriesByMonth: { ...prev.workEntriesByMonth, [monthKey]: entries },
+                  };
+                })
               }
               onToggleHoliday={(day) =>
                 setState((prev) => {
                   const existing = prev.holidaysByMonth[monthKey] ?? getDefaultArgentinaHolidays(month);
                   const has = existing.includes(day);
                   const nextHols = has ? existing.filter((d) => d !== day) : [...existing, day];
+                  if (!isDemo && currentUserId) {
+                    saveSalaryMonthStateToSupabase(currentUserId, monthKey, {
+                      entries: prev.workEntriesByMonth[monthKey] ?? [],
+                      periods: prev.salaryPeriodsByMonth[monthKey] ?? currentMonthSettlements,
+                      holidays: nextHols,
+                      snapshot: prev.salaryHistory[monthKey] ?? null,
+                    });
+                  }
                   return {
                     ...prev,
                     holidaysByMonth: { ...prev.holidaysByMonth, [monthKey]: nextHols },
@@ -1256,6 +1318,14 @@ export function AppShell({
                           ...patch,
                         },
                       ];
+                  if (!isDemo && currentUserId) {
+                    saveSalaryMonthStateToSupabase(currentUserId, monthKey, {
+                      entries: prev.workEntriesByMonth[monthKey] ?? [],
+                      periods: nextList,
+                      holidays: prev.holidaysByMonth[monthKey] ?? currentMonthHolidays,
+                      snapshot: prev.salaryHistory[monthKey] ?? null,
+                    });
+                  }
                   return {
                     ...prev,
                     salaryPeriodsByMonth: { ...prev.salaryPeriodsByMonth, [monthKey]: nextList },
@@ -1351,6 +1421,30 @@ export function AppShell({
                     },
                   ];
 
+                  const nextSnapshot = {
+                    monthKey,
+                    payPeriod: prev.profile.payPeriod,
+                    periods: nextList,
+                    totalHours,
+                    totalInvoiced,
+                    totalExtrasCollected,
+                    closedAt: nowIso,
+                  };
+                  if (!isDemo && currentUserId) {
+                    saveSalaryMonthStateToSupabase(currentUserId, monthKey, {
+                      entries: prev.workEntriesByMonth[monthKey] ?? [],
+                      periods: nextList,
+                      holidays: prev.holidaysByMonth[monthKey] ?? currentMonthHolidays,
+                      snapshot: nextSnapshot,
+                    });
+                    saveSalaryMonthStateToSupabase(currentUserId, nextKey, {
+                      entries: nextWork,
+                      periods: nextPeriods,
+                      holidays: nextHols,
+                      snapshot: prev.salaryHistory[nextKey] ?? null,
+                    });
+                  }
+
                   return {
                     ...prev,
                     incomeItems: updatedIncomeItems,
@@ -1363,15 +1457,7 @@ export function AppShell({
                     workEntriesByMonth: { ...prev.workEntriesByMonth, [nextKey]: nextWork },
                     salaryHistory: {
                       ...prev.salaryHistory,
-                      [monthKey]: {
-                        monthKey,
-                        payPeriod: prev.profile.payPeriod,
-                        periods: nextList,
-                        totalHours,
-                        totalInvoiced,
-                        totalExtrasCollected,
-                        closedAt: nowIso,
-                      },
+                      [monthKey]: nextSnapshot,
                     },
                   };
                 });
