@@ -17,6 +17,7 @@ import { es } from '../i18n/es';
 import {
   calculateFullSalarySummary,
   calculateHoursFromTimes,
+  getPeriodIndexForDay,
   getWorkingDaysInMonth,
   resolveFixedAmountForMonth,
   type PayPeriodType,
@@ -29,6 +30,7 @@ import {
   getDefaultArgentinaHolidays,
   getMonthKey,
   isFixedPlanActiveInMonth,
+  isIncomeItemActiveInMonth,
   loadKuotaFromSupabase,
   type ExpenseKind,
   type IndexType,
@@ -295,6 +297,73 @@ export function AppShell({
   ]);
 
   const monthlyIncome = ownMonthlyIncome + state.sharedSpaceIncome;
+
+  const {
+    prevMonthQ2Income,
+    currentMonthQ1Income,
+    currentMonthQ2Income,
+    extrasAndSharedIncome,
+  } = useMemo(() => {
+    const getPeriodIncome = (targetYear: number, targetMonth: number, periodIdx: number): number => {
+      const key = getMonthKey(targetYear, targetMonth);
+      const settlements = state.salaryPeriodsByMonth[key] ?? [];
+      const settlement = settlements.find((s) => s.periodIndex === periodIdx);
+      if (settlement?.invoiced) {
+        return (
+          (settlement.invoicedAmount ?? 0) +
+          (settlement.extrasCollected ? settlement.extrasAmount : 0)
+        );
+      }
+      const entries = state.workEntriesByMonth[key] ?? [];
+      if (!state.profile.salaryEnabled && entries.length === 0) return 0;
+
+      const periodHours = entries
+        .filter((e) => getPeriodIndexForDay(e.day, state.profile.payPeriod) === periodIdx)
+        .reduce((acc, e) => acc + e.hours, 0);
+      const rate = settlement?.hourlyRate ?? state.profile.defaultHourlyRate;
+      const basePay = periodHours * rate;
+      let itemsSum = 0;
+      for (const item of state.incomeItems) {
+        if (!isIncomeItemActiveInMonth(item, targetYear, targetMonth)) continue;
+        if (item.quincena !== periodIdx) continue;
+        itemsSum += item.mode === 'fixed' ? item.value : (basePay * item.value) / 100;
+      }
+      return basePay + itemsSum + (settlement?.extrasAmount ?? 0);
+    };
+
+    const prevYear = month === 1 ? year - 1 : year;
+    const prevMonth = month === 1 ? 12 : month - 1;
+    const lastPeriodIdx =
+      state.profile.payPeriod === 'monthly'
+        ? 1
+        : state.profile.payPeriod === 'weekly'
+          ? 4
+          : 2;
+
+    const collectedSideJobsTotal = state.sideJobEntries
+      .filter((e) => e.collected && e.currency === state.profile.currency)
+      .reduce((acc, e) => acc + e.amount, 0);
+
+    return {
+      prevMonthQ2Income: getPeriodIncome(prevYear, prevMonth, lastPeriodIdx),
+      currentMonthQ1Income: getPeriodIncome(year, month, 1),
+      currentMonthQ2Income:
+        state.profile.payPeriod === 'monthly' ? 0 : getPeriodIncome(year, month, 2),
+      extrasAndSharedIncome: collectedSideJobsTotal + state.sharedSpaceIncome,
+    };
+  }, [
+    year,
+    month,
+    state.salaryPeriodsByMonth,
+    state.workEntriesByMonth,
+    state.profile.salaryEnabled,
+    state.profile.payPeriod,
+    state.profile.defaultHourlyRate,
+    state.profile.currency,
+    state.incomeItems,
+    state.sideJobEntries,
+    state.sharedSpaceIncome,
+  ]);
 
   // Sync own monthly income to monthly_balances so shared space partners can see it
   useEffect(() => {
@@ -1103,6 +1172,10 @@ export function AppShell({
               currencyFormat={state.profile.currencyFormat}
               monthlyIncome={monthlyIncome}
               sharedIncome={state.sharedSpaceIncome}
+              prevMonthQ2Income={prevMonthQ2Income}
+              currentMonthQ1Income={currentMonthQ1Income}
+              currentMonthQ2Income={currentMonthQ2Income}
+              extrasAndSharedIncome={extrasAndSharedIncome}
               computedPreviousRemainder={0}
               carryOverOverride={state.profile.carryOverOverride}
               onSetCarryOverOverride={(val) => handleUpdateProfile({ carryOverOverride: val })}
