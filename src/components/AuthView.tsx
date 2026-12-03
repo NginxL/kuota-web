@@ -225,6 +225,34 @@ export function AuthView({ accentId, onChangeAccent, onDemoLogin }: AuthViewProp
             <ArrowRight className="h-4 w-4" />
           </button>
 
+          {isSupabaseConfigured && (
+            <button
+              type="button"
+              onClick={async () => {
+                setError(null);
+                setInfo(null);
+                if (!email.trim()) {
+                  setError('Escribí tu email arriba para enviarte el enlace de acceso.');
+                  return;
+                }
+                if (!supabase) return;
+                setLoading(true);
+                const { error: resetErr } = await supabase.auth.resetPasswordForEmail(email.trim(), {
+                  redirectTo: `${window.location.origin}/register`,
+                });
+                setLoading(false);
+                if (resetErr) {
+                  setError(resetErr.message);
+                } else {
+                  setInfo('Te enviamos un enlace a tu email para crear o restablecer tu contraseña.');
+                }
+              }}
+              className="w-full text-center text-xs text-[#94A3B8] underline underline-offset-4 hover:text-white"
+            >
+              ¿Te invitaron o no tenés contraseña? Enviar enlace por email
+            </button>
+          )}
+
           {!isSupabaseConfigured && (
             <button
               type="button"

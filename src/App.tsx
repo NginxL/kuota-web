@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { AuthView } from './components/AuthView';
 import { AppShell } from './components/AppShell';
@@ -9,6 +9,14 @@ export default function App() {
   const [session, setSession] = useState<Session | null>(null);
   const [demoMode, setDemoMode] = useState(false);
   const [loading, setLoading] = useState(Boolean(supabase));
+  const [needsPasswordSetup, setNeedsPasswordSetup] = useState(() => {
+    const raw = window.location.hash + window.location.search;
+    return raw.includes('type=invite') || raw.includes('type=recovery');
+  });
+  const [setupName, setSetupName] = useState('');
+  const [setupPassword, setSetupPassword] = useState('');
+  const [setupError, setSetupError] = useState<string | null>(null);
+  const [setupSaving, setSetupSaving] = useState(false);
   const [accentId, setAccentId] = useState<AccentId>(() => loadSavedAccent());
 
   const handleChangeAccent = (id: AccentId) => {
@@ -20,7 +28,7 @@ export default function App() {
   };
 
   useEffect(() => {
-    if (!supabase || !session) return;
+    if (!supabase || !session || needsPasswordSetup) return;
     const clean = window.location.pathname.replace(/\/+$/, '').toLowerCase();
     if (clean === '/signin' || clean === '/register' || clean === '') {
       window.history.replaceState({}, '', '/inicio');
@@ -37,7 +45,7 @@ export default function App() {
           saveAccent(dbAccent);
         }
       });
-  }, [session]);
+  }, [session, needsPasswordSetup]);
 
   useEffect(() => {
     if (!supabase) return;
@@ -49,7 +57,10 @@ export default function App() {
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+    } = supabase.auth.onAuthStateChange((event, nextSession) => {
+      if (event === 'PASSWORD_RECOVERY') {
+        setNeedsPasswordSetup(true);
+      }
       setSession(nextSession);
     });
 
@@ -71,6 +82,72 @@ export default function App() {
         onChangeAccent={handleChangeAccent}
         onDemoLogin={() => setDemoMode(true)}
       />
+    );
+  }
+
+  if (session && needsPasswordSetup && supabase) {
+    const accent = ACCENT_THEMES[accentId];
+    const handleFinishSetup = async (e: FormEvent) => {
+      e.preventDefault();
+      if (!supabase) return;
+      setSetupError(null);
+      setSetupSaving(true);
+      const { error } = await supabase.auth.updateUser({
+        password: setupPassword,
+        data: setupName.trim() ? { full_name: setupName.trim() } : undefined,
+      });
+      setSetupSaving(false);
+      if (error) {
+        setSetupError(error.message);
+        return;
+      }
+      setNeedsPasswordSetup(false);
+      window.history.replaceState({}, '', '/inicio');
+    };
+
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#0F1218] p-4">
+        <form
+          onSubmit={handleFinishSetup}
+          className="w-full max-w-sm rounded-2xl border border-[#262D3D] bg-[#191E29] p-6 space-y-4"
+        >
+          <h1 className="text-lg font-semibold text-white">Completá tu cuenta</h1>
+          <p className="text-xs text-[#94A3B8]">
+            Elegí una contraseña para ingresar a Kuota con <strong>{session.user.email}</strong>.
+          </p>
+          <div>
+            <label className="mb-1 block text-xs text-[#CBD5E1]">Nombre (opcional)</label>
+            <input
+              type="text"
+              value={setupName}
+              onChange={(e) => setSetupName(e.target.value)}
+              placeholder="Tu nombre"
+              className="w-full rounded-lg border border-[#2E3648] bg-[#11151D] px-3 py-2 text-sm text-white"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs text-[#CBD5E1]">Contraseña (mín. 8 caracteres)</label>
+            <input
+              type="password"
+              required
+              minLength={8}
+              value={setupPassword}
+              onChange={(e) => setSetupPassword(e.target.value)}
+              placeholder="••••••••"
+              className="w-full rounded-lg border border-[#2E3648] bg-[#11151D] px-3 py-2 text-sm text-white"
+            />
+          </div>
+          {setupError && <p className="text-xs text-rose-400">{setupError}</p>}
+          <button
+            type="submit"
+            disabled={setupSaving}
+            style={{ backgroundColor: accent.hex }}
+            className="w-full rounded-lg py-2.5 text-sm font-semibold text-[#0B1215] disabled:opacity-50"
+          >
+            {setupSaving ? 'Guardando...' : 'Guardar y entrar'}
+          </button>
+        </form>
+      </div>
     );
   }
 
