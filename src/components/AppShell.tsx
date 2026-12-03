@@ -500,13 +500,16 @@ export function AppShell({
         } md:h-full md:shrink-0 border-b md:border-b-0 md:border-r border-white/10 bg-[#131722] p-3 flex flex-col justify-between gap-4 transition-all duration-200`}
       >
         <div className="space-y-6">
-          <div className={`flex items-center ${sidebarCollapsed ? 'justify-center' : 'justify-between'} gap-2`}>
-            {!sidebarCollapsed && (
-              <div className="flex items-center gap-2">
-                <KuotaLogo hueRotate={accent.logoHueRotate} />
-                <span className="font-semibold text-white">{es.app.name}</span>
-              </div>
-            )}
+          <div className={`flex items-center ${sidebarCollapsed ? 'flex-col gap-2' : 'justify-between gap-2'}`}>
+            <button
+              type="button"
+              onClick={() => sidebarCollapsed && setSidebarCollapsed(false)}
+              className="flex items-center gap-2"
+              title={sidebarCollapsed ? 'Expandir menú' : 'Kuota'}
+            >
+              <KuotaLogo size={sidebarCollapsed ? 28 : 34} hueRotate={accent.logoHueRotate} />
+              {!sidebarCollapsed && <span className="font-semibold text-white">{es.app.name}</span>}
+            </button>
             <button
               type="button"
               onClick={() => setSidebarCollapsed((v) => !v)}
@@ -932,32 +935,65 @@ export function AppShell({
 
           {activeSection === 'family' && (
             <FamilySpacesView
-              isDemo={isDemo}
               accent={accent}
               spaces={state.spaces}
               cards={state.cards}
               members={state.householdMembers}
-              onCreateSpace={(name, spaceType) =>
+              onCreateSpace={(name) => {
+                const newId = crypto.randomUUID();
                 setState((prev) => ({
                   ...prev,
                   spaces: [
                     ...prev.spaces,
-                    { id: `sp-${Date.now()}`, name, spaceType, ownerId: 'me', householdId: null },
+                    { id: newId, name, spaceType: 'family', ownerId: 'me', householdId: null },
                   ],
-                }))
-              }
-              onAssignCardSpace={(cardId, spaceId) =>
+                }));
+                if (!isDemo && supabase) {
+                  supabase.auth.getUser().then(async ({ data }) => {
+                    const uid = data.user?.id;
+                    if (!uid || !supabase) return;
+                    await supabase.from('payment_spaces').insert({
+                      id: newId,
+                      name,
+                      space_type: 'family',
+                      owner_id: uid,
+                    });
+                  });
+                }
+              }}
+              onDeleteSpace={(spaceId) => {
+                setState((prev) => ({
+                  ...prev,
+                  spaces: prev.spaces.filter((s) => s.id !== spaceId),
+                  cards: prev.cards.map((c) => (c.spaceId === spaceId ? { ...c, spaceId: null } : c)),
+                  householdMembers: prev.householdMembers.filter((m) => m.spaceId !== spaceId),
+                }));
+                if (!isDemo && supabase) {
+                  supabase.from('payment_spaces').delete().eq('id', spaceId);
+                }
+              }}
+              onAssignCardSpace={(cardId, spaceId) => {
                 setState((prev) => ({
                   ...prev,
                   cards: prev.cards.map((c) => (c.id === cardId ? { ...c, spaceId } : c)),
-                }))
-              }
-              onInviteMember={(email) =>
+                }));
+                if (!isDemo && supabase) {
+                  supabase.from('payment_methods').update({ space_id: spaceId }).eq('id', cardId);
+                }
+              }}
+              onInviteMember={(spaceId, email) =>
                 setState((prev) => ({
                   ...prev,
                   householdMembers: [
                     ...prev.householdMembers,
-                    { id: `hm-${Date.now()}`, householdId: 'hh-1', email, role: 'editor' },
+                    {
+                      id: crypto.randomUUID(),
+                      householdId: spaceId,
+                      spaceId,
+                      email,
+                      role: 'editor',
+                      status: 'pending',
+                    },
                   ],
                 }))
               }

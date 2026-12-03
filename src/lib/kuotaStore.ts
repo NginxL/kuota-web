@@ -147,8 +147,10 @@ export interface SideJobEntryRecord {
 export interface HouseholdMemberRecord {
   id: string;
   householdId: string;
+  spaceId?: string;
   email: string;
   role: 'owner' | 'editor' | 'viewer';
+  status?: 'active' | 'pending';
 }
 
 export interface AuditLogRecord {
