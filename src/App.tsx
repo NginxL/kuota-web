@@ -3,7 +3,7 @@ import type { Session } from '@supabase/supabase-js';
 import { AuthView } from './components/AuthView';
 import { AppShell } from './components/AppShell';
 import { supabase } from './lib/supabase';
-import { loadSavedAccent, saveAccent, type AccentId } from './lib/theme';
+import { ACCENT_THEMES, loadSavedAccent, saveAccent, type AccentId } from './lib/theme';
 
 export default function App() {
   const [session, setSession] = useState<Session | null>(null);
@@ -14,7 +14,26 @@ export default function App() {
   const handleChangeAccent = (id: AccentId) => {
     setAccentId(id);
     saveAccent(id);
+    if (supabase && session) {
+      supabase.from('profiles').update({ accent_id: id }).eq('id', session.user.id).then(() => {});
+    }
   };
+
+  useEffect(() => {
+    if (!supabase || !session) return;
+    supabase
+      .from('profiles')
+      .select('accent_id')
+      .eq('id', session.user.id)
+      .maybeSingle()
+      .then(({ data }) => {
+        const dbAccent = data?.accent_id as AccentId | undefined;
+        if (dbAccent && dbAccent in ACCENT_THEMES) {
+          setAccentId(dbAccent);
+          saveAccent(dbAccent);
+        }
+      });
+  }, [session]);
 
   useEffect(() => {
     if (!supabase) return;

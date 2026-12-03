@@ -450,9 +450,9 @@ export function AppShell({
   };
 
   return (
-    <div className="min-h-screen bg-[#0F1218] text-[#F1F5F9] flex flex-col md:flex-row">
+    <div className="min-h-screen md:h-screen md:overflow-hidden bg-[#0F1218] text-[#F1F5F9] flex flex-col md:flex-row">
       {/* Sidebar */}
-      <aside className="w-full md:w-64 border-b md:border-b-0 md:border-r border-white/10 bg-[#131722] p-4 flex flex-col justify-between gap-4">
+      <aside className="w-full md:w-64 md:h-full md:shrink-0 border-b md:border-b-0 md:border-r border-white/10 bg-[#131722] p-4 flex flex-col justify-between gap-4">
         <div className="space-y-6">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
