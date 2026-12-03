@@ -15,6 +15,7 @@ export type CardNetwork = 'visa' | 'mastercard' | 'maestro' | 'amex' | 'mp' | 'c
 
 export interface PaymentMethodRecord {
   id: string;
+  userId?: string;
   name: string;
   dueDay: number;
   closingDay: number | null;
@@ -127,25 +128,27 @@ export function CardsView({ year, month, isDemo, accent, onCardsChanged }: Cards
   const [formNetwork, setFormNetwork] = useState<CardNetwork>('visa');
   const [formError, setFormError] = useState<string | null>(null);
   const [confirmDeleteCard, setConfirmDeleteCard] = useState(false);
+  const [currentUserId, setCurrentUserId] = useState<string | null>(null);
 
   useEffect(() => {
     if (isDemo || !supabase) return;
-
     let cancelled = false;
     setLoading(true);
 
     Promise.all([
+      supabase.auth.getUser(),
       supabase
         .from('payment_methods')
-        .select('id, name, due_day, closing_day, color_hex, network, closing_rule_type, closing_ordinal, closing_weekday, due_offset_days')
+        .select('id, user_id, name, due_day, closing_day, color_hex, network, closing_rule_type, closing_ordinal, closing_weekday, due_offset_days')
         .eq('is_active', true),
       supabase
         .from('expense_installments')
         .select('id, payment_method_id, installment_number, amount, is_paid, expense_plans(description, total_installments)')
         .eq('year', year)
         .eq('month', month),
-    ]).then(([pmRes, instRes]) => {
+    ]).then(([userRes, pmRes, instRes]) => {
       if (cancelled) return;
+      setCurrentUserId(userRes.data.user?.id ?? null);
       if (pmRes.data) {
         setMethods(
           pmRes.data
@@ -154,6 +157,7 @@ export function CardsView({ year, month, isDemo, accent, onCardsChanged }: Cards
               const name = row.name as string;
               return {
                 id: row.id as string,
+                userId: row.user_id as string,
                 name,
                 dueDay: row.due_day as number,
                 closingDay: row.closing_day as number | null,
@@ -386,32 +390,38 @@ export function CardsView({ year, month, isDemo, accent, onCardsChanged }: Cards
             >
               <div className="flex items-center justify-between">
                 <NetworkBadge network={card.network} />
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    aria-label={`Editar ${card.name}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      openEditModal(card);
-                    }}
-                    className="rounded-lg bg-black/25 p-1.5 text-[#94A3B8] opacity-75 transition hover:bg-black/50 hover:text-white group-hover:opacity-100"
-                  >
-                    <Pencil className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={`Eliminar ${card.name}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      if (window.confirm(`¿Eliminar la tarjeta "${card.name}"?`)) {
-                        handleDeleteCardById(card);
-                      }
-                    }}
-                    className="rounded-lg bg-black/25 p-1.5 text-rose-400/80 opacity-75 transition hover:bg-rose-500/20 hover:text-rose-300 group-hover:opacity-100"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                </div>
+                {isDemo || !card.userId || !currentUserId || card.userId === currentUserId ? (
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      aria-label={`Editar ${card.name}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openEditModal(card);
+                      }}
+                      className="rounded-lg bg-black/25 p-1.5 text-[#94A3B8] opacity-75 transition hover:bg-black/50 hover:text-white group-hover:opacity-100"
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`Eliminar ${card.name}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (window.confirm(`¿Eliminar la tarjeta "${card.name}"?`)) {
+                          handleDeleteCardById(card);
+                        }
+                      }}
+                      className="rounded-lg bg-black/25 p-1.5 text-rose-400/80 opacity-75 transition hover:bg-rose-500/20 hover:text-rose-300 group-hover:opacity-100"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ) : (
+                  <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-medium text-[#CBD5E1]">
+                    Compartida
+                  </span>
+                )}
               </div>
 
               <div className="space-y-2">

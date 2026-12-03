@@ -12,6 +12,7 @@ export interface PaymentSpaceRecord {
 
 export interface CardRecord {
   id: string;
+  userId?: string;
   name: string;
   dueDay: number;
   closingDay: number | null;
@@ -449,6 +450,7 @@ export async function loadKuotaFromSupabase(
   if (cardsRes.data) {
     partial.cards = cardsRes.data.map((c) => ({
       id: c.id,
+      userId: c.user_id,
       name: c.name,
       dueDay: c.due_day,
       closingDay: c.closing_day,

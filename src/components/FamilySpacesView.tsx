@@ -5,6 +5,7 @@ import type { CardRecord, HouseholdMemberRecord, PaymentSpaceRecord } from '../l
 import type { AccentTheme } from '../lib/theme';
 
 interface FamilySpacesViewProps {
+  currentUserId: string;
   userEmail: string;
   accent: AccentTheme;
   spaces: PaymentSpaceRecord[];
@@ -57,6 +58,7 @@ function MiniPlasticCard({
 }
 
 export function FamilySpacesView({
+  currentUserId,
   userEmail,
   accent,
   spaces,
@@ -243,6 +245,7 @@ export function FamilySpacesView({
             sharedSpaces.map((sp) => {
               const spCards = cards.filter((c) => c.spaceId === sp.id);
               const spMembers = members.filter((m) => m.spaceId === sp.id);
+              const isOwner = sp.ownerId === currentUserId || sp.ownerId === 'me';
               const activeCount = 1 + spMembers.filter((m) => m.status !== 'pending').length;
               const pendingCount = spMembers.filter((m) => m.status === 'pending').length;
               const isOver = dragOverTarget === sp.id;
@@ -278,14 +281,16 @@ export function FamilySpacesView({
                         <UserPlus className="h-3.5 w-3.5" />
                         Miembros
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => onDeleteSpace(sp.id)}
-                        className="rounded p-1 text-rose-400/70 hover:bg-rose-500/10 hover:text-rose-300"
-                        title="Eliminar espacio"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
+                      {isOwner && (
+                        <button
+                          type="button"
+                          onClick={() => onDeleteSpace(sp.id)}
+                          className="rounded p-1 text-rose-400/70 hover:bg-rose-500/10 hover:text-rose-300"
+                          title="Eliminar espacio"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      )}
                     </div>
                   </div>
 
@@ -296,14 +301,22 @@ export function FamilySpacesView({
                         Arrastrá tarjetas desde Personal acá
                       </div>
                     ) : (
-                      spCards.map((card) => (
-                        <MiniPlasticCard
-                          key={card.id}
-                          card={card}
-                          onDragStart={handleDragStart}
-                          onReturnPersonal={() => onAssignCardSpace(card.id, null)}
-                        />
-                      ))
+                      spCards.map((card) => {
+                        const canRemoveCard =
+                          isOwner || !card.userId || card.userId === currentUserId;
+                        return (
+                          <MiniPlasticCard
+                            key={card.id}
+                            card={card}
+                            onDragStart={handleDragStart}
+                            onReturnPersonal={
+                              canRemoveCard
+                                ? () => onAssignCardSpace(card.id, null)
+                                : undefined
+                            }
+                          />
+                        );
+                      })
                     )}
                   </div>
                 </div>

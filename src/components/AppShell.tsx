@@ -108,6 +108,7 @@ export function AppShell({
   const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [reloadTick, setReloadTick] = useState(0);
+  const [currentUserId, setCurrentUserId] = useState<string>('me');
 
   const navigateToSection = (section: NavSection) => {
     setActiveSection(section);
@@ -180,6 +181,7 @@ export function AppShell({
     supabase.auth.getUser().then(async ({ data }) => {
       const uid = data.user?.id;
       if (!uid || cancelled) return;
+      setCurrentUserId(uid);
       const loaded = await loadKuotaFromSupabase(uid, year, month);
       if (cancelled) return;
       setState((prev) => {
@@ -977,6 +979,7 @@ export function AppShell({
 
           {activeSection === 'family' && (
             <FamilySpacesView
+              currentUserId={currentUserId}
               userEmail={userEmail}
               accent={accent}
               spaces={state.spaces}
@@ -1016,6 +1019,15 @@ export function AppShell({
                 }
               }}
               onAssignCardSpace={(cardId, spaceId) => {
+                const targetCard = state.cards.find((c) => c.id === cardId);
+                if (
+                  targetCard &&
+                  targetCard.userId &&
+                  targetCard.userId !== currentUserId &&
+                  spaceId === null
+                ) {
+                  return;
+                }
                 setState((prev) => ({
                   ...prev,
                   cards: prev.cards.map((c) => (c.id === cardId ? { ...c, spaceId } : c)),
