@@ -301,16 +301,19 @@ export function AppShell({
     supabase.auth.getUser().then(({ data }) => {
       const uid = data.user?.id;
       if (!uid || !supabase) return;
-      supabase.from('monthly_balances').upsert(
-        {
-          user_id: uid,
-          year,
-          month,
-          expected_salary: ownMonthlyIncome,
-          space_id: sharedSpace.id,
-        },
-        { onConflict: 'user_id,year,month' },
-      );
+      supabase
+        .from('monthly_balances')
+        .upsert(
+          {
+            user_id: uid,
+            year,
+            month,
+            expected_salary: ownMonthlyIncome,
+            space_id: sharedSpace.id,
+          },
+          { onConflict: 'user_id,year,month' },
+        )
+        .then(() => {});
     });
   }, [isDemo, ownMonthlyIncome, state.spaces, year, month]);
 
@@ -376,7 +379,8 @@ export function AppShell({
             salary_enabled: next.salaryEnabled,
             avatar_url: next.avatarUrl,
           })
-          .eq('id', uid);
+          .eq('id', uid)
+          .then(() => {});
       });
     }
   };
@@ -394,7 +398,8 @@ export function AppShell({
         supabase
           .from('expense_installments')
           .update({ is_paid: !target.isPaid })
-          .eq('id', installmentId);
+          .eq('id', installmentId)
+          .then(() => {});
       }
     }
   };
@@ -890,7 +895,7 @@ export function AppShell({
                   const isClosed = Boolean(prev.salaryHistory[monthKey]);
                   if (startedThisMonth && !isClosed) {
                     if (!isDemo && supabase) {
-                      supabase.from('income_items').delete().eq('id', id);
+                      supabase.from('income_items').delete().eq('id', id).then(() => {});
                     }
                     return {
                       ...prev,
@@ -898,7 +903,7 @@ export function AppShell({
                     };
                   }
                   if (!isDemo && supabase) {
-                    supabase.from('income_items').update({ ended_at_key: monthKey }).eq('id', id);
+                    supabase.from('income_items').update({ ended_at_key: monthKey }).eq('id', id).then(() => {});
                   }
                   return {
                     ...prev,
@@ -1007,7 +1012,7 @@ export function AppShell({
                   householdMembers: prev.householdMembers.filter((m) => m.spaceId !== spaceId),
                 }));
                 if (!isDemo && supabase) {
-                  supabase.from('payment_spaces').delete().eq('id', spaceId);
+                  supabase.from('payment_spaces').delete().eq('id', spaceId).then(() => {});
                 }
               }}
               onAssignCardSpace={(cardId, spaceId) => {
@@ -1016,7 +1021,7 @@ export function AppShell({
                   cards: prev.cards.map((c) => (c.id === cardId ? { ...c, spaceId } : c)),
                 }));
                 if (!isDemo && supabase) {
-                  supabase.from('payment_methods').update({ space_id: spaceId }).eq('id', cardId);
+                  supabase.from('payment_methods').update({ space_id: spaceId }).eq('id', cardId).then(() => {});
                 }
               }}
               onInviteMember={(spaceId, email) => {
@@ -1070,7 +1075,7 @@ export function AppShell({
                   householdMembers: prev.householdMembers.filter((m) => m.id !== memberId),
                 }));
                 if (!isDemo && supabase) {
-                  supabase.from('space_invites').delete().eq('id', memberId);
+                  supabase.from('space_invites').delete().eq('id', memberId).then(() => {});
                 }
               }}
               onRespondInvite={(inviteId, accept) => {
@@ -1086,7 +1091,10 @@ export function AppShell({
                   supabase
                     .from('space_invites')
                     .update({ status: accept ? 'accepted' : 'declined' })
-                    .eq('id', inviteId);
+                    .eq('id', inviteId)
+                    .then(() => {
+                      setReloadTick((t) => t + 1);
+                    });
                 }
               }}
             />
@@ -1149,7 +1157,7 @@ export function AppShell({
                   paymentDates: prev.paymentDates.filter((p) => p.id !== id),
                 }));
                 if (!isDemo && supabase) {
-                  supabase.from('payment_dates').delete().eq('id', id);
+                  supabase.from('payment_dates').delete().eq('id', id).then(() => {});
                 }
               }}
               onToggleCardInPayDate={(payDateId, cardId) => {

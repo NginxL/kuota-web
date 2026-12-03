@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { Pencil, Plus, X } from 'lucide-react';
+import { Pencil, Plus, Trash2, X } from 'lucide-react';
 import {
   formatARS,
   resolveCardDatesForMonth,
@@ -310,32 +310,33 @@ export function CardsView({ year, month, isDemo, accent, onCardsChanged }: Cards
     onCardsChanged?.();
   };
 
-  const handleDeleteCard = async () => {
-    if (!editingMethod) return;
+  const handleDeleteCardById = async (card: PaymentMethodRecord) => {
     if (isDemo || !supabase) {
-      setMethods((prev) => prev.filter((m) => m.id !== editingMethod.id));
-      setModalOpen(false);
-      setConfirmDeleteCard(false);
+      setMethods((prev) => prev.filter((m) => m.id !== card.id));
       onCardsChanged?.();
       return;
     }
 
-    const { error } = await supabase.from('payment_methods').delete().eq('id', editingMethod.id);
+    const { error } = await supabase.from('payment_methods').delete().eq('id', card.id);
     if (error) {
-      // Soft-delete when card has historical expense plans (on delete restrict)
       const { error: archiveErr } = await supabase
         .from('payment_methods')
         .update({ is_active: false })
-        .eq('id', editingMethod.id);
+        .eq('id', card.id);
       if (archiveErr) {
         setFormError(archiveErr.message);
         return;
       }
     }
-    setMethods((prev) => prev.filter((m) => m.id !== editingMethod.id));
+    setMethods((prev) => prev.filter((m) => m.id !== card.id));
+    onCardsChanged?.();
+  };
+
+  const handleDeleteCard = async () => {
+    if (!editingMethod) return;
+    await handleDeleteCardById(editingMethod);
     setModalOpen(false);
     setConfirmDeleteCard(false);
-    onCardsChanged?.();
   };
 
   if (loading) {
@@ -385,17 +386,32 @@ export function CardsView({ year, month, isDemo, accent, onCardsChanged }: Cards
             >
               <div className="flex items-center justify-between">
                 <NetworkBadge network={card.network} />
-                <button
-                  type="button"
-                  aria-label={`Editar ${card.name}`}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    openEditModal(card);
-                  }}
-                  className="rounded-lg bg-black/25 p-1.5 text-[#94A3B8] opacity-75 transition hover:bg-black/50 hover:text-white group-hover:opacity-100"
-                >
-                  <Pencil className="h-3.5 w-3.5" />
-                </button>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    aria-label={`Editar ${card.name}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      openEditModal(card);
+                    }}
+                    className="rounded-lg bg-black/25 p-1.5 text-[#94A3B8] opacity-75 transition hover:bg-black/50 hover:text-white group-hover:opacity-100"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Eliminar ${card.name}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (window.confirm(`¿Eliminar la tarjeta "${card.name}"?`)) {
+                        handleDeleteCardById(card);
+                      }
+                    }}
+                    className="rounded-lg bg-black/25 p-1.5 text-rose-400/80 opacity-75 transition hover:bg-rose-500/20 hover:text-rose-300 group-hover:opacity-100"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
               </div>
 
               <div className="space-y-2">
