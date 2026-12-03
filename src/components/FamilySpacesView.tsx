@@ -107,6 +107,14 @@ export function FamilySpacesView({
   const modalSpaceMembers = modalSpace
     ? members.filter((m) => m.spaceId === modalSpace.id)
     : [];
+  const isInvitedViewer = modalSpaceMembers.some(
+    (m) => m.email.toLowerCase() === userEmail.toLowerCase(),
+  );
+  const ownerDisplay = isInvitedViewer
+    ? modalSpaceMembers.find((m) => m.inviterEmail || m.inviterName)?.inviterEmail ||
+      modalSpaceMembers[0]?.inviterName ||
+      'Creador del espacio'
+    : userEmail;
   const activeMembers = modalSpaceMembers.filter((m) => m.status !== 'pending');
   const pendingInvites = modalSpaceMembers.filter((m) => m.status === 'pending');
 
@@ -350,7 +358,7 @@ export function FamilySpacesView({
                 <div className="flex items-center justify-between rounded-lg bg-[#0F1218] px-3 py-2">
                   <div className="flex items-center gap-2 min-w-0">
                     <Mail className="h-3.5 w-3.5 shrink-0 text-[#64748B]" />
-                    <span className="truncate text-white">{userEmail}</span>
+                    <span className="truncate text-white">{ownerDisplay}</span>
                   </div>
                   <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-300">
                     Dueño · Activo
