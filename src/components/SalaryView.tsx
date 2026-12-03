@@ -45,6 +45,9 @@ interface SalaryViewProps {
   defaultStartTime: string;
   defaultEndTime: string;
   includeHolidaysInAuto: boolean;
+  salaryEnabled: boolean;
+  onEnableSalary: () => void;
+  onDisableSalary: () => void;
   onChangePayPeriod: (p: PayPeriodType) => void;
   onChangeHourlyRate: (rate: number) => void;
   onChangeDefaultTimes: (start: string, end: string) => void;
@@ -83,6 +86,9 @@ export function SalaryView({
   defaultStartTime,
   defaultEndTime,
   includeHolidaysInAuto,
+  salaryEnabled,
+  onEnableSalary,
+  onDisableSalary,
   onChangePayPeriod,
   onChangeHourlyRate,
   onChangeDefaultTimes,
@@ -407,6 +413,32 @@ export function SalaryView({
   };
 
   const nextMonthDate = new Date(year, month, 1);
+
+  if (!salaryEnabled && workEntries.length === 0) {
+    return (
+      <div className="mx-auto max-w-lg rounded-2xl border border-white/10 bg-[#171B24] p-6 text-center space-y-4">
+        <Clock className="mx-auto h-8 w-8 text-[#94A3B8]" />
+        <div className="space-y-1">
+          <h1 className="text-lg font-semibold text-white">Control de sueldo desactivado</h1>
+          <p className="text-xs text-[#94A3B8]">
+            Si trabajás por horas, quincenas o sueldo mensual, habilitá este módulo para llevar tu calendario y facturación. Si no, tu ingreso propio queda en {fmt(0)}.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => {
+            onEnableSalary();
+            handleLoadWorkingDays();
+          }}
+          className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium text-white"
+          style={{ backgroundColor: accent.hex }}
+        >
+          <Plus className="h-4 w-4" />
+          Habilitar módulo de sueldo
+        </button>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-3">
@@ -975,16 +1007,28 @@ export function SalaryView({
             </div>
 
             <div className="flex items-center justify-between pt-2">
-              <button
-                type="button"
-                onClick={() => {
-                  handleLoadWorkingDays();
-                  setShowConfigModal(false);
-                }}
-                className="rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 text-xs text-white hover:bg-white/10"
-              >
-                Recargar días hábiles
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleLoadWorkingDays();
+                    setShowConfigModal(false);
+                  }}
+                  className="rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 text-xs text-white hover:bg-white/10"
+                >
+                  Recargar días hábiles
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onDisableSalary();
+                    setShowConfigModal(false);
+                  }}
+                  className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-1.5 text-xs text-rose-300 hover:bg-rose-500/20"
+                >
+                  Desactivar
+                </button>
+              </div>
               <button
                 type="button"
                 onClick={() => setShowConfigModal(false)}

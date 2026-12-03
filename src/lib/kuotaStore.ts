@@ -1,5 +1,5 @@
 import type { CardNetwork } from '../components/CardsView';
-import { getWorkingDaysInMonth, type ClosingRuleType, type PayPeriodType } from './calculations';
+import { type ClosingRuleType, type PayPeriodType } from './calculations';
 import { supabase } from './supabase';
 
 export interface PaymentSpaceRecord {
@@ -191,6 +191,7 @@ export interface UserProfileSettings {
   defaultStartTime: string;
   defaultEndTime: string;
   includeHolidaysInAuto: boolean;
+  salaryEnabled: boolean;
   payPeriod: PayPeriodType;
   avatarUrl: string | null;
   carryOverOverride: number | null;
@@ -198,6 +199,7 @@ export interface UserProfileSettings {
 
 export interface KuotaState {
   profile: UserProfileSettings;
+  sharedSpaceIncome: number;
   spaces: PaymentSpaceRecord[];
   cards: CardRecord[];
   paymentDates: PaymentDateConfig[];
@@ -238,15 +240,6 @@ export function getDefaultArgentinaHolidays(month: number): number[] {
 export function createEmptyState(year: number, month: number): KuotaState {
   const currentKey = getMonthKey(year, month);
   const defaultHolidays = getDefaultArgentinaHolidays(month);
-  const workingDays = getWorkingDaysInMonth(year, month, defaultHolidays);
-  const workEntries: WorkEntryRecord[] = workingDays.map((day) => ({
-    id: `w-${currentKey}-${day}`,
-    day,
-    inTime: '07:00',
-    outTime: '17:00',
-    hours: 10,
-    notes: '',
-  }));
 
   return {
     profile: {
@@ -257,10 +250,12 @@ export function createEmptyState(year: number, month: number): KuotaState {
       defaultStartTime: '07:00',
       defaultEndTime: '17:00',
       includeHolidaysInAuto: false,
+      salaryEnabled: false,
       payPeriod: 'biweekly',
       avatarUrl: null,
       carryOverOverride: null,
     },
+    sharedSpaceIncome: 0,
     spaces: [],
     cards: [],
     paymentDates: [],
@@ -269,8 +264,8 @@ export function createEmptyState(year: number, month: number): KuotaState {
     fixedValues: [],
     fixedCardOverrides: [],
     indexRates: [],
-    workEntries,
-    workEntriesByMonth: { [currentKey]: workEntries },
+    workEntries: [],
+    workEntriesByMonth: {},
     holidaysByMonth: { [currentKey]: defaultHolidays },
     salaryPeriodsByMonth: {},
     salaryHistory: {},
@@ -398,6 +393,7 @@ export async function loadKuotaFromSupabase(
     sideJobsRes,
     sideJobEntriesRes,
     spaceInvitesRes,
+    sharedBalancesRes,
     auditRes,
   ] = await Promise.all([
     supabase.from('profiles').select('*').eq('id', userId).maybeSingle(),
@@ -413,6 +409,12 @@ export async function loadKuotaFromSupabase(
     supabase.from('side_jobs').select('*'),
     supabase.from('side_job_entries').select('*'),
     supabase.from('space_invites').select('*'),
+    supabase
+      .from('monthly_balances')
+      .select('user_id, expected_salary, actual_salary_override, space_id')
+      .eq('year', year)
+      .eq('month', month)
+      .neq('user_id', userId),
     supabase.from('audit_logs').select('*').order('created_at', { ascending: false }).limit(20),
   ]);
 
@@ -427,6 +429,7 @@ export async function loadKuotaFromSupabase(
       defaultStartTime: '07:00',
       defaultEndTime: '17:00',
       includeHolidaysInAuto: false,
+      salaryEnabled: Boolean(profileRes.data.salary_enabled ?? false),
       payPeriod: (profileRes.data.pay_period as PayPeriodType) ?? 'biweekly',
       avatarUrl: profileRes.data.avatar_url ?? null,
       carryOverOverride: null,
@@ -577,6 +580,13 @@ export async function loadKuotaFromSupabase(
         inviterName: inv.inviter_name ?? '',
         inviterEmail: inv.inviter_email ?? '',
       }));
+  }
+
+  if (sharedBalancesRes.data) {
+    partial.sharedSpaceIncome = sharedBalancesRes.data.reduce(
+      (acc, row) => acc + Number(row.actual_salary_override ?? row.expected_salary ?? 0),
+      0,
+    );
   }
 
   if (auditRes.data) {

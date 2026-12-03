@@ -258,12 +258,14 @@ export function AppShell({
     [state.salaryPeriodsByMonth, monthKey, state.profile.defaultHourlyRate],
   );
 
-  // Compute monthly salary income: reflects real invoiced + collected side jobs in wallet when marked,
-  // or projected salary before invoicing so Dashboard KPI stays informative.
-  const monthlyIncome = useMemo(() => {
+  // Compute own monthly salary income (only when salary module is enabled or entries/side jobs exist)
+  const ownMonthlyIncome = useMemo(() => {
     const collectedSideJobsTotal = state.sideJobEntries
       .filter((e) => e.collected && e.currency === state.profile.currency)
       .reduce((acc, e) => acc + e.amount, 0);
+    if (!state.profile.salaryEnabled && currentMonthEntries.length === 0) {
+      return collectedSideJobsTotal;
+    }
     const hasRealWallet = currentMonthSettlements.some((s) => s.invoiced);
     if (hasRealWallet) {
       const walletSalary = currentMonthSettlements.reduce(
@@ -280,6 +282,7 @@ export function AppShell({
       collectedSideJobsTotal,
     ).grandTotal;
   }, [
+    state.profile.salaryEnabled,
     currentMonthSettlements,
     currentMonthEntries,
     state.profile.defaultHourlyRate,
@@ -287,6 +290,29 @@ export function AppShell({
     state.incomeItems,
     state.sideJobEntries,
   ]);
+
+  const monthlyIncome = ownMonthlyIncome + state.sharedSpaceIncome;
+
+  // Sync own monthly income to monthly_balances so shared space partners can see it
+  useEffect(() => {
+    if (isDemo || !supabase || ownMonthlyIncome <= 0) return;
+    const sharedSpace = state.spaces.find((s) => s.spaceType !== 'personal');
+    if (!sharedSpace) return;
+    supabase.auth.getUser().then(({ data }) => {
+      const uid = data.user?.id;
+      if (!uid || !supabase) return;
+      supabase.from('monthly_balances').upsert(
+        {
+          user_id: uid,
+          year,
+          month,
+          expected_salary: ownMonthlyIncome,
+          space_id: sharedSpace.id,
+        },
+        { onConflict: 'user_id,year,month' },
+      );
+    });
+  }, [isDemo, ownMonthlyIncome, state.spaces, year, month]);
 
   // Compute card totals for DashboardView
   const { cardTotals, fixedNoCardTotal, fixedNoCardPaid } = useMemo(() => {
@@ -347,6 +373,7 @@ export function AppShell({
             currency_format: next.currencyFormat,
             default_hourly_rate: next.defaultHourlyRate,
             pay_period: next.payPeriod,
+            salary_enabled: next.salaryEnabled,
             avatar_url: next.avatarUrl,
           })
           .eq('id', uid);
@@ -620,6 +647,7 @@ export function AppShell({
               currency={state.profile.currency}
               currencyFormat={state.profile.currencyFormat}
               monthlyIncome={monthlyIncome}
+              sharedIncome={state.sharedSpaceIncome}
               computedPreviousRemainder={0}
               carryOverOverride={state.profile.carryOverOverride}
               onSetCarryOverOverride={(val) => handleUpdateProfile({ carryOverOverride: val })}
@@ -638,10 +666,19 @@ export function AppShell({
               currency={state.profile.currency}
               currencyFormat={state.profile.currencyFormat}
               payPeriod={state.profile.payPeriod}
-              hourlyRate={state.profile.defaultHourlyRate}
+              hourlyRate={state.profile.salaryEnabled ? state.profile.defaultHourlyRate : 0}
               defaultStartTime={state.profile.defaultStartTime}
               defaultEndTime={state.profile.defaultEndTime}
               includeHolidaysInAuto={state.profile.includeHolidaysInAuto}
+              salaryEnabled={state.profile.salaryEnabled}
+              onEnableSalary={() => handleUpdateProfile({ salaryEnabled: true })}
+              onDisableSalary={() => {
+                handleUpdateProfile({ salaryEnabled: false });
+                setState((prev) => ({
+                  ...prev,
+                  workEntriesByMonth: { ...prev.workEntriesByMonth, [monthKey]: [] },
+                }));
+              }}
               onChangePayPeriod={(p: PayPeriodType) => handleUpdateProfile({ payPeriod: p })}
               onChangeHourlyRate={(rate) => handleUpdateProfile({ defaultHourlyRate: rate })}
               onChangeDefaultTimes={(start, end) =>
@@ -1061,7 +1098,7 @@ export function AppShell({
               month={month}
               currency={state.profile.currency}
               currencyFormat={state.profile.currencyFormat}
-              hourlyRate={state.profile.defaultHourlyRate}
+              hourlyRate={state.profile.salaryEnabled ? state.profile.defaultHourlyRate : 0}
               defaultStartTime={state.profile.defaultStartTime}
               defaultEndTime={state.profile.defaultEndTime}
               incomeItems={state.incomeItems}

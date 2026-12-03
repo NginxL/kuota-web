@@ -23,6 +23,7 @@ interface DashboardViewProps {
   currency: string;
   currencyFormat: string;
   monthlyIncome: number;
+  sharedIncome?: number;
   computedPreviousRemainder: number;
   carryOverOverride: number | null;
   onSetCarryOverOverride: (val: number | null) => void;
@@ -39,6 +40,7 @@ export function DashboardView({
   currency,
   currencyFormat,
   monthlyIncome,
+  sharedIncome = 0,
   computedPreviousRemainder,
   carryOverOverride,
   onSetCarryOverOverride,
@@ -95,6 +97,11 @@ export function DashboardView({
         <div className="rounded-xl border border-white/10 bg-[#171B24] p-4">
           <p className="text-xs text-[#94A3B8]">{es.dashboard.kpiIncome}</p>
           <p className="mt-1 text-xl font-semibold text-emerald-400">{fmt(monthlyIncome)}</p>
+          {sharedIncome > 0 && (
+            <p className="mt-1 text-[11px] text-[#64748B]">
+              Incluye {fmt(sharedIncome)} compartido
+            </p>
+          )}
         </div>
 
         <div className="rounded-xl border border-white/10 bg-[#171B24] p-4">
