@@ -129,6 +129,32 @@ function getNthWeekdayOfMonth(year: number, month: number, ordinal: number, week
   return new Date(year, month - 1, day);
 }
 
+function computeNthWeekdayDueDate(
+  rule: CardBillingRule,
+  closingYear: number,
+  closingMonth: number,
+): ResolvedCardDates {
+  const closingDate = getNthWeekdayOfMonth(
+    closingYear,
+    closingMonth,
+    rule.closingOrdinal!,
+    rule.closingWeekday!,
+  );
+  const offset = rule.dueOffsetDays ?? 13;
+  const dueDate = new Date(
+    closingDate.getFullYear(),
+    closingDate.getMonth(),
+    closingDate.getDate() + offset,
+  );
+  // If due date falls on Saturday (6) or Sunday (0), move to previous Friday
+  if (dueDate.getDay() === 6) {
+    dueDate.setDate(dueDate.getDate() - 1);
+  } else if (dueDate.getDay() === 0) {
+    dueDate.setDate(dueDate.getDate() - 2);
+  }
+  return { closingDate, dueDate };
+}
+
 export function resolveCardDatesForMonth(
   rule: CardBillingRule,
   year: number,
@@ -140,16 +166,15 @@ export function resolveCardDatesForMonth(
     rule.closingWeekday !== null &&
     rule.closingWeekday !== undefined
   ) {
-    const closingDate = getNthWeekdayOfMonth(year, month, rule.closingOrdinal, rule.closingWeekday);
-    const offset = rule.dueOffsetDays ?? 13;
-    const dueDate = new Date(closingDate.getFullYear(), closingDate.getMonth(), closingDate.getDate() + offset);
-    // If due date falls on Saturday (6) or Sunday (0), move to previous Friday
-    if (dueDate.getDay() === 6) {
-      dueDate.setDate(dueDate.getDate() - 1);
-    } else if (dueDate.getDay() === 0) {
-      dueDate.setDate(dueDate.getDate() - 2);
+    const current = computeNthWeekdayDueDate(rule, year, month);
+    const dueTotal = current.dueDate.getFullYear() * 12 + current.dueDate.getMonth();
+    const targetTotal = year * 12 + (month - 1);
+    if (dueTotal > targetTotal) {
+      const prevMonth = month === 1 ? 12 : month - 1;
+      const prevYear = month === 1 ? year - 1 : year;
+      return computeNthWeekdayDueDate(rule, prevYear, prevMonth);
     }
-    return { closingDate, dueDate };
+    return current;
   }
 
   const daysInMonth = new Date(year, month, 0).getDate();

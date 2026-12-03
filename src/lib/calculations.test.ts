@@ -89,6 +89,29 @@ describe('resolveCardDatesForMonth', () => {
 
     expect(dueDate.getDate()).toBe(25);
   });
+
+  it('uses previous month closing when current month closing + offset falls in next month (BNA 4th Thursday in Dec 2026)', () => {
+    // 4th Thursday of Dec 2026 is Dec 24; +13 days would be Jan 6, 2027.
+    // The due date falling IN Dec 2026 comes from Nov 26 (4th Thursday of Nov) + 13 days = Dec 9.
+    const { closingDate, dueDate } = resolveCardDatesForMonth(
+      {
+        dueDay: 1,
+        closingDay: null,
+        closingRuleType: 'nth_weekday',
+        closingOrdinal: 4,
+        closingWeekday: 4, // Thursday
+        dueOffsetDays: 13,
+      },
+      2026,
+      12,
+    );
+
+    expect(closingDate?.getMonth()).toBe(10); // November
+    expect(closingDate?.getDate()).toBe(26);
+    expect(dueDate.getFullYear()).toBe(2026);
+    expect(dueDate.getMonth()).toBe(11); // December
+    expect(dueDate.getDate()).toBe(9);
+  });
 });
 
 describe('summarizeCardInstallments', () => {
