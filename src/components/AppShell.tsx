@@ -84,6 +84,7 @@ export function AppShell({
   const [month, setMonth] = useState(now.getMonth() + 1);
   const [activeSection, setActiveSection] = useState<NavSection>('dashboard');
   const [profileModalOpen, setProfileModalOpen] = useState(false);
+  const [reloadTick, setReloadTick] = useState(0);
 
   const cacheKey = isDemo ? 'kuota_salary_cache_demo' : 'kuota_salary_cache_user';
 
@@ -173,7 +174,7 @@ export function AppShell({
     return () => {
       cancelled = true;
     };
-  }, [isDemo, year, month]);
+  }, [isDemo, year, month, reloadTick]);
 
   const shiftMonth = (delta: number) => {
     const d = new Date(year, month - 1 + delta, 1);
@@ -857,7 +858,13 @@ export function AppShell({
           )}
 
           {activeSection === 'cards' && (
-            <CardsView year={year} month={month} isDemo={isDemo} accent={accent} />
+            <CardsView
+              year={year}
+              month={month}
+              isDemo={isDemo}
+              accent={accent}
+              onCardsChanged={() => setReloadTick((t) => t + 1)}
+            />
           )}
 
           {activeSection === 'family' && (
@@ -930,36 +937,72 @@ export function AppShell({
               onUpdateProfile={handleUpdateProfile}
               cards={state.cards}
               paymentDates={state.paymentDates}
-              onAddPayDate={(day) =>
+              onAddPayDate={(day) => {
+                const newId = crypto.randomUUID();
+                const label = `Cobro ${day}`;
                 setState((prev) => ({
                   ...prev,
-                  paymentDates: [
-                    ...prev.paymentDates,
-                    { id: `pd-${Date.now()}`, dayOfMonth: day, label: `Cobro ${day}`, cardIds: [] },
-                  ],
-                }))
-              }
-              onDeletePayDate={(id) =>
+                  paymentDates: [...prev.paymentDates, { id: newId, dayOfMonth: day, label, cardIds: [] }],
+                }));
+                if (!isDemo && supabase) {
+                  supabase.auth.getUser().then(async ({ data }) => {
+                    const uid = data.user?.id;
+                    if (!uid || !supabase) return;
+                    await supabase.from('payment_dates').insert({
+                      id: newId,
+                      user_id: uid,
+                      day_of_month: day,
+                      label,
+                      sort_order: day,
+                    });
+                  });
+                }
+              }}
+              onDeletePayDate={(id) => {
                 setState((prev) => ({
                   ...prev,
                   paymentDates: prev.paymentDates.filter((p) => p.id !== id),
-                }))
-              }
-              onToggleCardInPayDate={(payDateId, cardId) =>
+                }));
+                if (!isDemo && supabase) {
+                  supabase.from('payment_dates').delete().eq('id', id);
+                }
+              }}
+              onToggleCardInPayDate={(payDateId, cardId) => {
+                const current = state.paymentDates.find((pd) => pd.id === payDateId);
+                const already = current?.cardIds.includes(cardId) ?? false;
                 setState((prev) => ({
                   ...prev,
                   paymentDates: prev.paymentDates.map((pd) =>
                     pd.id === payDateId
                       ? {
                           ...pd,
-                          cardIds: pd.cardIds.includes(cardId)
+                          cardIds: already
                             ? pd.cardIds.filter((id) => id !== cardId)
                             : [...pd.cardIds, cardId],
                         }
                       : pd,
                   ),
-                }))
-              }
+                }));
+                if (!isDemo && supabase) {
+                  supabase.auth.getUser().then(async ({ data }) => {
+                    const uid = data.user?.id;
+                    if (!uid || !supabase) return;
+                    if (already) {
+                      await supabase
+                        .from('payment_date_cards')
+                        .delete()
+                        .eq('payment_date_id', payDateId)
+                        .eq('payment_method_id', cardId);
+                    } else {
+                      await supabase.from('payment_date_cards').insert({
+                        payment_date_id: payDateId,
+                        payment_method_id: cardId,
+                        user_id: uid,
+                      });
+                    }
+                  });
+                }
+              }}
               auditLogs={state.auditLogs}
               onExportJson={handleExportJson}
             />

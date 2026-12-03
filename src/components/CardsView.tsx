@@ -31,6 +31,7 @@ interface CardsViewProps {
   month: number;
   isDemo: boolean;
   accent: AccentTheme;
+  onCardsChanged?: () => void;
 }
 
 const WEEKDAY_NAMES = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
@@ -107,7 +108,7 @@ function NetworkBadge({ network }: { network: CardNetwork }) {
   return <span className="text-[10px] font-semibold uppercase tracking-wider text-[#94A3B8]">Tarjeta</span>;
 }
 
-export function CardsView({ year, month, isDemo, accent }: CardsViewProps) {
+export function CardsView({ year, month, isDemo, accent, onCardsChanged }: CardsViewProps) {
   const [methods, setMethods] = useState<PaymentMethodRecord[]>([]);
   const [installments, setInstallments] = useState<CardInstallmentItem[]>([]);
   const [detailMethod, setDetailMethod] = useState<PaymentMethodRecord | null>(null);
@@ -305,6 +306,7 @@ export function CardsView({ year, month, isDemo, accent }: CardsViewProps) {
       setMethods((prev) => [...prev, { id: data.id as string, ...payloadFields }]);
     }
     setModalOpen(false);
+    onCardsChanged?.();
   };
 
   if (loading) {
