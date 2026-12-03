@@ -18,7 +18,7 @@ import {
   calculateFullSalarySummary,
   calculateHoursFromTimes,
   getWorkingDaysInMonth,
-  resolveFixedExpenseValue,
+  resolveFixedAmountForMonth,
   type PayPeriodType,
 } from '../lib/calculations';
 import {
@@ -28,6 +28,7 @@ import {
   fetchMonotributoCategories,
   getDefaultArgentinaHolidays,
   getMonthKey,
+  isFixedPlanActiveInMonth,
   loadKuotaFromSupabase,
   type ExpenseKind,
   type IndexType,
@@ -328,19 +329,9 @@ export function AppShell({
     for (const inst of state.installments) {
       if (inst.year !== year || inst.month !== month) continue;
       const plan = state.plans.find((p) => p.id === inst.planId);
-      let amt = inst.amount;
-      if (plan?.kind === 'fixed') {
-        const fv = resolveFixedExpenseValue(
-          state.fixedValues.filter((v) => v.planId === plan.id),
-          year,
-          month,
-        );
-        if (fv) amt = fv.amount;
-      }
-      const override = state.fixedCardOverrides.find(
-        (o) => o.planId === inst.planId && o.year === year && o.month === month,
-      );
-      const effectiveCardId = override ? override.paymentMethodId : inst.paymentMethodId;
+      if (plan?.kind === 'fixed') continue;
+      const amt = inst.amount;
+      const effectiveCardId = inst.paymentMethodId;
       if (!effectiveCardId) {
         noCardTotal += amt;
         if (inst.isPaid) noCardPaid += amt;
@@ -353,6 +344,35 @@ export function AppShell({
       }
     }
 
+    for (const plan of state.plans) {
+      if (!isFixedPlanActiveInMonth(plan, year, month)) continue;
+      const amt = resolveFixedAmountForMonth(
+        plan,
+        state.fixedValues.filter((v) => v.planId === plan.id),
+        state.indexRates,
+        year,
+        month,
+      );
+      const override = state.fixedCardOverrides.find(
+        (o) => o.planId === plan.id && o.year === year && o.month === month,
+      );
+      const effectiveCardId = override ? override.paymentMethodId : plan.paymentMethodId;
+      const existingInst = state.installments.find(
+        (i) => i.planId === plan.id && i.year === year && i.month === month,
+      );
+      const isPaid = existingInst?.isPaid ?? false;
+      if (!effectiveCardId) {
+        noCardTotal += amt;
+        if (isPaid) noCardPaid += amt;
+      } else {
+        const prev = map.get(effectiveCardId) ?? { total: 0, paid: 0 };
+        map.set(effectiveCardId, {
+          total: prev.total + amt,
+          paid: prev.paid + (isPaid ? amt : 0),
+        });
+      }
+    }
+
     return {
       cardTotals: state.cards.map((card) => {
         const t = map.get(card.id) ?? { total: 0, paid: 0 };
@@ -361,7 +381,7 @@ export function AppShell({
       fixedNoCardTotal: noCardTotal,
       fixedNoCardPaid: noCardPaid,
     };
-  }, [state.installments, state.plans, state.fixedValues, state.fixedCardOverrides, state.cards, year, month]);
+  }, [state.installments, state.plans, state.fixedValues, state.fixedCardOverrides, state.indexRates, state.cards, year, month]);
 
   // Handlers
   const handleUpdateProfile = (next: Partial<UserProfileSettings>) => {
@@ -388,6 +408,61 @@ export function AppShell({
   };
 
   const handleToggleInstallmentPaid = (installmentId: string) => {
+    if (installmentId.startsWith('fixed:')) {
+      const planId = installmentId.split(':')[1];
+      const plan = state.plans.find((p) => p.id === planId);
+      if (!plan) return;
+      const amt = resolveFixedAmountForMonth(
+        plan,
+        state.fixedValues.filter((v) => v.planId === plan.id),
+        state.indexRates,
+        year,
+        month,
+      );
+      const override = state.fixedCardOverrides.find(
+        (o) => o.planId === plan.id && o.year === year && o.month === month,
+      );
+      const effectiveCardId = override ? override.paymentMethodId : plan.paymentMethodId;
+      const newId = crypto.randomUUID();
+      setState((prev) => ({
+        ...prev,
+        installments: [
+          ...prev.installments,
+          {
+            id: newId,
+            planId: plan.id,
+            paymentMethodId: effectiveCardId,
+            year,
+            month,
+            installmentNumber: 1,
+            amount: amt,
+            isPaid: true,
+          },
+        ],
+      }));
+      if (!isDemo && supabase) {
+        supabase.auth.getUser().then(({ data }) => {
+          const uid = data.user?.id;
+          if (!uid || !supabase) return;
+          supabase
+            .from('expense_installments')
+            .insert({
+              id: newId,
+              plan_id: plan.id,
+              user_id: uid,
+              payment_method_id: effectiveCardId,
+              year,
+              month,
+              installment_number: 1,
+              amount: amt,
+              is_paid: true,
+            })
+            .then(() => {});
+        });
+      }
+      return;
+    }
+
     setState((prev) => ({
       ...prev,
       installments: prev.installments.map((i) =>
@@ -410,20 +485,79 @@ export function AppShell({
     const affectedIds = state.installments
       .filter((i) => i.year === year && i.month === month && i.paymentMethodId === cardId)
       .map((i) => i.id);
+
+    const missingFixedInsts = markPaid
+      ? state.plans
+          .filter((plan) => {
+            if (!isFixedPlanActiveInMonth(plan, year, month)) return false;
+            const override = state.fixedCardOverrides.find(
+              (o) => o.planId === plan.id && o.year === year && o.month === month,
+            );
+            const effectiveCardId = override ? override.paymentMethodId : plan.paymentMethodId;
+            if (effectiveCardId !== cardId) return false;
+            return !state.installments.some(
+              (i) => i.planId === plan.id && i.year === year && i.month === month,
+            );
+          })
+          .map((plan) => ({
+            id: crypto.randomUUID(),
+            planId: plan.id,
+            paymentMethodId: cardId,
+            year,
+            month,
+            installmentNumber: 1,
+            amount: resolveFixedAmountForMonth(
+              plan,
+              state.fixedValues.filter((v) => v.planId === plan.id),
+              state.indexRates,
+              year,
+              month,
+            ),
+            isPaid: true,
+          }))
+      : [];
+
     setState((prev) => ({
       ...prev,
-      installments: prev.installments.map((i) =>
-        i.year === year && i.month === month && i.paymentMethodId === cardId
-          ? { ...i, isPaid: markPaid }
-          : i,
-      ),
+      installments: [
+        ...prev.installments.map((i) =>
+          i.year === year && i.month === month && i.paymentMethodId === cardId
+            ? { ...i, isPaid: markPaid }
+            : i,
+        ),
+        ...missingFixedInsts,
+      ],
     }));
-    if (!isDemo && supabase && affectedIds.length > 0) {
-      supabase
-        .from('expense_installments')
-        .update({ is_paid: markPaid })
-        .in('id', affectedIds)
-        .then(() => {});
+    if (!isDemo && supabase) {
+      if (affectedIds.length > 0) {
+        supabase
+          .from('expense_installments')
+          .update({ is_paid: markPaid })
+          .in('id', affectedIds)
+          .then(() => {});
+      }
+      if (missingFixedInsts.length > 0) {
+        supabase.auth.getUser().then(({ data }) => {
+          const uid = data.user?.id;
+          if (!uid || !supabase) return;
+          supabase
+            .from('expense_installments')
+            .insert(
+              missingFixedInsts.map((inst) => ({
+                id: inst.id,
+                plan_id: inst.planId,
+                user_id: uid,
+                payment_method_id: inst.paymentMethodId,
+                year: inst.year,
+                month: inst.month,
+                installment_number: inst.installmentNumber,
+                amount: inst.amount,
+                is_paid: true,
+              })),
+            )
+            .then(() => {});
+        });
+      }
     }
   };
 
@@ -531,7 +665,139 @@ export function AppShell({
     purchaseDate: string | null;
     amount: number;
     kind: ExpenseKind;
+    indexType?: IndexType;
+    indexPeriodMonths?: number | null;
   }) => {
+    const existingPlan = state.plans.find((p) => p.id === input.planId);
+    const isLaterFixedMonth =
+      input.kind === 'fixed' &&
+      existingPlan &&
+      monthKey > getMonthKey(existingPlan.startYear, existingPlan.startMonth);
+
+    if (isLaterFixedMonth && existingPlan) {
+      const newPlanId = crypto.randomUUID();
+      const nextIndexType = input.indexType ?? existingPlan.indexType;
+      const nextIndexPeriod =
+        nextIndexType === 'none'
+          ? null
+          : (input.indexPeriodMonths ?? existingPlan.indexPeriodMonths ?? 4);
+      const newPlan = {
+        id: newPlanId,
+        paymentMethodId: existingPlan.paymentMethodId,
+        spaceId: existingPlan.spaceId,
+        description: input.description,
+        category: existingPlan.category,
+        purchaseDate: input.purchaseDate,
+        kind: 'fixed' as const,
+        installmentAmount: input.amount,
+        totalInstallments: 1,
+        startYear: year,
+        startMonth: month,
+        startInstallment: 1,
+        endedAtKey: null,
+        indexType: nextIndexType,
+        indexPeriodMonths: nextIndexPeriod,
+      };
+      const newInst = {
+        id: crypto.randomUUID(),
+        planId: newPlanId,
+        paymentMethodId: existingPlan.paymentMethodId,
+        year,
+        month,
+        installmentNumber: 1,
+        amount: input.amount,
+        isPaid: false,
+      };
+
+      setState((prev) => ({
+        ...prev,
+        plans: [
+          ...prev.plans.map((p) =>
+            p.id === existingPlan.id ? { ...p, endedAtKey: monthKey } : p,
+          ),
+          newPlan,
+        ],
+        installments: [
+          ...prev.installments.filter(
+            (i) =>
+              !(
+                i.planId === existingPlan.id &&
+                (i.year > year || (i.year === year && i.month >= month))
+              ),
+          ),
+          newInst,
+        ],
+        fixedValues: [
+          ...prev.fixedValues,
+          {
+            id: crypto.randomUUID(),
+            planId: newPlanId,
+            effectiveYear: year,
+            effectiveMonth: month,
+            amount: input.amount,
+            source: 'manual' as const,
+          },
+        ],
+      }));
+
+      if (!isDemo && supabase) {
+        supabase.auth.getUser().then(async ({ data }) => {
+          const uid = data.user?.id;
+          if (!uid || !supabase) return;
+          await supabase
+            .from('expense_plans')
+            .update({ ended_at_key: monthKey })
+            .eq('id', existingPlan.id);
+          await supabase
+            .from('expense_installments')
+            .delete()
+            .eq('plan_id', existingPlan.id)
+            .or(`year.gt.${year},and(year.eq.${year},month.gte.${month})`);
+          const { error } = await supabase.from('expense_plans').insert({
+            id: newPlanId,
+            user_id: uid,
+            payment_method_id: existingPlan.paymentMethodId,
+            space_id: existingPlan.spaceId,
+            description: input.description,
+            category: existingPlan.category,
+            purchase_date: input.purchaseDate,
+            kind: 'fixed',
+            installment_amount: input.amount,
+            total_installments: 1,
+            start_year: year,
+            start_month: month,
+            start_installment: 1,
+            is_recurring_fixed: true,
+            index_type: nextIndexType,
+            index_period_months: nextIndexPeriod,
+          });
+          if (!error) {
+            await supabase.from('fixed_expense_values').insert({
+              plan_id: newPlanId,
+              user_id: uid,
+              effective_year: year,
+              effective_month: month,
+              amount: input.amount,
+              source: 'manual',
+            });
+            setReloadTick((t) => t + 1);
+          }
+        });
+      }
+      return;
+    }
+
+    const nextIndexType =
+      input.kind === 'fixed' && input.indexType !== undefined
+        ? input.indexType
+        : existingPlan?.indexType ?? 'none';
+    const nextIndexPeriod =
+      input.kind === 'fixed'
+        ? nextIndexType === 'none'
+          ? null
+          : (input.indexPeriodMonths ?? existingPlan?.indexPeriodMonths ?? 4)
+        : existingPlan?.indexPeriodMonths ?? null;
+
     setState((prev) => ({
       ...prev,
       plans: prev.plans.map((p) =>
@@ -541,6 +807,8 @@ export function AppShell({
               description: input.description,
               purchaseDate: input.purchaseDate,
               installmentAmount: input.amount,
+              indexType: nextIndexType,
+              indexPeriodMonths: nextIndexPeriod,
             }
           : p,
       ),
@@ -580,12 +848,17 @@ export function AppShell({
             description: input.description,
             purchase_date: input.purchaseDate,
             installment_amount: input.amount,
+            ...(input.kind === 'fixed'
+              ? { index_type: nextIndexType, index_period_months: nextIndexPeriod }
+              : {}),
           })
           .eq('id', input.planId);
-        await supabase
-          .from('expense_installments')
-          .update({ amount: input.amount })
-          .eq('id', input.installmentId);
+        if (!input.installmentId.startsWith('fixed:')) {
+          await supabase
+            .from('expense_installments')
+            .update({ amount: input.amount })
+            .eq('id', input.installmentId);
+        }
         if (input.kind === 'fixed') {
           await supabase.from('fixed_expense_values').upsert(
             {
@@ -604,10 +877,44 @@ export function AppShell({
   };
 
   const handleDeleteExpense = (planId: string) => {
+    const target = state.plans.find((p) => p.id === planId);
+    const isLaterFixedMonth =
+      target?.kind === 'fixed' &&
+      monthKey > getMonthKey(target.startYear, target.startMonth);
+
+    if (isLaterFixedMonth) {
+      setState((prev) => ({
+        ...prev,
+        plans: prev.plans.map((p) => (p.id === planId ? { ...p, endedAtKey: monthKey } : p)),
+        installments: prev.installments.filter(
+          (i) =>
+            !(
+              i.planId === planId &&
+              (i.year > year || (i.year === year && i.month >= month))
+            ),
+        ),
+      }));
+      if (!isDemo && supabase) {
+        supabase
+          .from('expense_plans')
+          .update({ ended_at_key: monthKey })
+          .eq('id', planId)
+          .then(() => {});
+        supabase
+          .from('expense_installments')
+          .delete()
+          .eq('plan_id', planId)
+          .or(`year.gt.${year},and(year.eq.${year},month.gte.${month})`)
+          .then(() => {});
+      }
+      return;
+    }
+
     setState((prev) => ({
       ...prev,
       plans: prev.plans.filter((p) => p.id !== planId),
       installments: prev.installments.filter((i) => i.planId !== planId),
+      fixedValues: prev.fixedValues.filter((v) => v.planId !== planId),
     }));
     if (!isDemo && supabase) {
       supabase.from('expense_plans').delete().eq('id', planId).then(() => {});

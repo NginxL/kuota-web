@@ -14,22 +14,22 @@ import {
 } from 'lucide-react';
 import { es } from '../i18n/es';
 import {
-  estimateIndexedAdjustment,
   formatCurrency,
   resolveCardDatesForMonth,
-  resolveFixedExpenseValue,
+  resolveFixedAmountForMonth,
   sortCardsByDueDate,
 } from '../lib/calculations';
-import type {
-  CardRecord,
-  ExpenseInstallmentRecord,
-  ExpenseKind,
-  ExpensePlanRecord,
-  FixedExpenseCardOverrideRecord,
-  FixedExpenseValueRecord,
-  IndexRateRecord,
-  IndexType,
-  PaymentSpaceRecord,
+import {
+  isFixedPlanActiveInMonth,
+  type CardRecord,
+  type ExpenseInstallmentRecord,
+  type ExpenseKind,
+  type ExpensePlanRecord,
+  type FixedExpenseCardOverrideRecord,
+  type FixedExpenseValueRecord,
+  type IndexRateRecord,
+  type IndexType,
+  type PaymentSpaceRecord,
 } from '../lib/kuotaStore';
 import type { AccentTheme } from '../lib/theme';
 
@@ -67,6 +67,8 @@ interface PaymentsViewProps {
     purchaseDate: string | null;
     amount: number;
     kind: ExpenseKind;
+    indexType?: IndexType;
+    indexPeriodMonths?: number | null;
   }) => void;
   onDeleteExpense: (planId: string) => void;
   onUpdateFixedValue: (planId: string, amount: number, source: 'manual' | 'indexed') => void;
@@ -141,6 +143,8 @@ export function PaymentsView({
   const [editDesc, setEditDesc] = useState('');
   const [editDate, setEditDate] = useState('');
   const [editAmount, setEditAmount] = useState('');
+  const [editIndexType, setEditIndexType] = useState<IndexType>('none');
+  const [editIndexPeriod, setEditIndexPeriod] = useState('4');
 
   const fmt = (v: number) => formatCurrency(v, currency, currencyFormat);
   const sharedSpaces = useMemo(
@@ -154,13 +158,10 @@ export function PaymentsView({
     for (const inst of installments) {
       if (inst.year !== year || inst.month !== month) continue;
       const plan = plans.find((p) => p.id === inst.planId);
-      if (!plan) continue;
+      if (!plan || plan.kind === 'fixed') continue;
       if (kindFilter !== 'all' && plan.kind !== kindFilter) continue;
 
-      const cardOverride = fixedCardOverrides.find(
-        (o) => o.planId === plan.id && o.year === year && o.month === month,
-      );
-      const effectiveCardId = cardOverride ? cardOverride.paymentMethodId : inst.paymentMethodId;
+      const effectiveCardId = inst.paymentMethodId;
       const effectiveCard = effectiveCardId ? cards.find((c) => c.id === effectiveCardId) : null;
       const effectiveSpaceId = effectiveCard ? effectiveCard.spaceId : plan.spaceId;
 
@@ -169,34 +170,47 @@ export function PaymentsView({
         continue;
       }
 
-      let resolvedAmount = inst.amount;
-      let estimatedAmount: number | null = null;
-
-      if (plan.kind === 'fixed') {
-        const planHistory = fixedValues.filter((fv) => fv.planId === plan.id);
-        const activeVal = resolveFixedExpenseValue(planHistory, year, month);
-        if (activeVal) {
-          resolvedAmount = activeVal.amount;
-        }
-        if (plan.indexType !== 'none' && plan.indexPeriodMonths) {
-          const rates = indexRates
-            .filter((r) => r.indexName === plan.indexType)
-            .slice(-3)
-            .map((r) => r.value);
-          if (rates.length > 0) {
-            estimatedAmount = estimateIndexedAdjustment(resolvedAmount, plan.indexPeriodMonths, rates);
-          }
-        }
-      }
-
       result.push({
         installmentId: inst.id,
         plan,
         effectiveCardId,
         installmentNumber: inst.installmentNumber,
-        amount: resolvedAmount,
-        estimatedAmount,
+        amount: inst.amount,
+        estimatedAmount: null,
         isPaid: inst.isPaid,
+      });
+    }
+
+    for (const plan of plans) {
+      if (!isFixedPlanActiveInMonth(plan, year, month)) continue;
+      if (kindFilter !== 'all' && plan.kind !== kindFilter) continue;
+
+      const cardOverride = fixedCardOverrides.find(
+        (o) => o.planId === plan.id && o.year === year && o.month === month,
+      );
+      const effectiveCardId = cardOverride ? cardOverride.paymentMethodId : plan.paymentMethodId;
+      const effectiveCard = effectiveCardId ? cards.find((c) => c.id === effectiveCardId) : null;
+      const effectiveSpaceId = effectiveCard ? effectiveCard.spaceId : plan.spaceId;
+
+      if (spaceFilter === 'personal' && effectiveSpaceId) continue;
+      if (spaceFilter !== 'all' && spaceFilter !== 'personal' && effectiveSpaceId !== spaceFilter) {
+        continue;
+      }
+
+      const existingInst = installments.find(
+        (i) => i.planId === plan.id && i.year === year && i.month === month,
+      );
+      const planHistory = fixedValues.filter((fv) => fv.planId === plan.id);
+      const resolvedAmount = resolveFixedAmountForMonth(plan, planHistory, indexRates, year, month);
+
+      result.push({
+        installmentId: existingInst ? existingInst.id : `fixed:${plan.id}:${year}-${month}`,
+        plan,
+        effectiveCardId,
+        installmentNumber: 1,
+        amount: resolvedAmount,
+        estimatedAmount: null,
+        isPaid: existingInst ? existingInst.isPaid : false,
       });
     }
 
@@ -294,6 +308,8 @@ export function PaymentsView({
     setEditDesc(row.plan.description);
     setEditDate(row.plan.purchaseDate ?? '');
     setEditAmount(String(row.amount));
+    setEditIndexType(row.plan.indexType);
+    setEditIndexPeriod(String(row.plan.indexPeriodMonths ?? 4));
   };
 
   const saveEditRow = (row: UnifiedPaymentRow) => {
@@ -307,6 +323,11 @@ export function PaymentsView({
       purchaseDate: editDate || null,
       amount: numAmt,
       kind: row.plan.kind,
+      indexType: row.plan.kind === 'fixed' ? editIndexType : undefined,
+      indexPeriodMonths:
+        row.plan.kind === 'fixed' && editIndexType !== 'none'
+          ? Math.max(1, Number(editIndexPeriod) || 4)
+          : null,
     });
     setEditingRowId(null);
   };
@@ -574,21 +595,55 @@ export function PaymentsView({
                                 </span>
                               )}
 
-                              {item.plan.kind === 'fixed' && (
-                                <select
-                                  value={item.effectiveCardId ?? ''}
-                                  onChange={(e) =>
-                                    onSetFixedCardOverride(item.plan.id, e.target.value || null)
-                                  }
-                                  className="rounded border border-white/10 bg-[#0F1218] px-1.5 py-0.5 text-[10px] text-[#94A3B8]"
-                                >
-                                  <option value="">Sin tarjeta</option>
-                                  {cards.map((c) => (
-                                    <option key={c.id} value={c.id}>
-                                      {c.name}
-                                    </option>
-                                  ))}
-                                </select>
+                              {item.plan.kind === 'fixed' && isEditing && (
+                                <div className="flex items-center gap-1">
+                                  <select
+                                    value={editIndexType}
+                                    onChange={(e) => setEditIndexType(e.target.value as IndexType)}
+                                    className="rounded border border-white/15 bg-[#0F1218] px-1.5 py-0.5 text-[10px] text-white"
+                                  >
+                                    <option value="none">Sin índice</option>
+                                    <option value="ipc">IPC</option>
+                                    <option value="icl">ICL</option>
+                                  </select>
+                                  {editIndexType !== 'none' && (
+                                    <div className="flex items-center gap-0.5 text-[10px] text-[#94A3B8]">
+                                      <span>c/</span>
+                                      <input
+                                        type="number"
+                                        min={1}
+                                        value={editIndexPeriod}
+                                        onChange={(e) => setEditIndexPeriod(e.target.value)}
+                                        className="w-10 rounded border border-white/15 bg-[#0F1218] px-1 py-0.5 text-[10px] text-white"
+                                      />
+                                      <span>m</span>
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+
+                              {item.plan.kind === 'fixed' && !isEditing && (
+                                <>
+                                  {item.plan.indexType !== 'none' && item.plan.indexPeriodMonths && (
+                                    <span className="rounded-full border border-indigo-400/25 bg-indigo-500/15 px-1.5 py-0.5 text-[10px] text-indigo-200">
+                                      {item.plan.indexType.toUpperCase()} c/{item.plan.indexPeriodMonths}m
+                                    </span>
+                                  )}
+                                  <select
+                                    value={item.effectiveCardId ?? ''}
+                                    onChange={(e) =>
+                                      onSetFixedCardOverride(item.plan.id, e.target.value || null)
+                                    }
+                                    className="rounded border border-white/10 bg-[#0F1218] px-1.5 py-0.5 text-[10px] text-[#94A3B8]"
+                                  >
+                                    <option value="">Sin tarjeta</option>
+                                    {cards.map((c) => (
+                                      <option key={c.id} value={c.id}>
+                                        {c.name}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </>
                               )}
                             </div>
                           </td>
@@ -723,15 +778,31 @@ export function PaymentsView({
                               </select>
                             )}
                             {newKind === 'fixed' && (
-                              <select
-                                value={newIndexType}
-                                onChange={(e) => setNewIndexType(e.target.value as IndexType)}
-                                className="rounded border border-white/15 bg-[#0F1218] px-1.5 py-1 text-[11px] text-white"
-                              >
-                                <option value="none">Sin índice</option>
-                                <option value="ipc">IPC</option>
-                                <option value="icl">ICL</option>
-                              </select>
+                              <div className="flex items-center gap-1">
+                                <select
+                                  value={newIndexType}
+                                  onChange={(e) => setNewIndexType(e.target.value as IndexType)}
+                                  className="rounded border border-white/15 bg-[#0F1218] px-1.5 py-1 text-[11px] text-white"
+                                >
+                                  <option value="none">Sin índice</option>
+                                  <option value="ipc">IPC</option>
+                                  <option value="icl">ICL</option>
+                                </select>
+                                {newIndexType !== 'none' && (
+                                  <div className="flex items-center gap-0.5 text-[11px] text-[#94A3B8]">
+                                    <span>c/</span>
+                                    <input
+                                      type="number"
+                                      min={1}
+                                      value={newIndexPeriod}
+                                      onChange={(e) => setNewIndexPeriod(e.target.value)}
+                                      className="w-11 rounded border border-white/15 bg-[#0F1218] px-1 py-1 text-[11px] text-white"
+                                      title="Cada cuántos meses actualiza"
+                                    />
+                                    <span>m</span>
+                                  </div>
+                                )}
+                              </div>
                             )}
                           </div>
                         </td>

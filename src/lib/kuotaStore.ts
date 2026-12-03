@@ -48,6 +48,7 @@ export interface ExpensePlanRecord {
   startYear: number;
   startMonth: number;
   startInstallment: number;
+  endedAtKey?: string | null;
   indexType: IndexType;
   indexPeriodMonths: number | null;
 }
@@ -119,6 +120,21 @@ export function isIncomeItemActiveInMonth(
     if (targetKey < startKey) return false;
   }
   if (item.endedAtKey && targetKey >= item.endedAtKey) {
+    return false;
+  }
+  return true;
+}
+
+export function isFixedPlanActiveInMonth(
+  plan: Pick<ExpensePlanRecord, 'kind' | 'startYear' | 'startMonth' | 'endedAtKey'>,
+  year: number,
+  month: number,
+): boolean {
+  if (plan.kind !== 'fixed') return false;
+  const targetKey = getMonthKey(year, month);
+  const startKey = getMonthKey(plan.startYear, plan.startMonth);
+  if (targetKey < startKey) return false;
+  if (plan.endedAtKey && targetKey >= plan.endedAtKey) {
     return false;
   }
   return true;
@@ -490,6 +506,7 @@ export async function loadKuotaFromSupabase(
       startYear: p.start_year,
       startMonth: p.start_month,
       startInstallment: p.start_installment,
+      endedAtKey: p.ended_at_key ?? null,
       indexType: p.index_type ?? 'none',
       indexPeriodMonths: p.index_period_months ?? null,
     }));

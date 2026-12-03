@@ -265,6 +265,78 @@ export function estimateIndexedAdjustment(
   return Math.round(baseAmount * factor * 100) / 100;
 }
 
+export interface FixedIndexRateInput {
+  indexName: 'ipc' | 'icl';
+  year: number;
+  month: number;
+  value: number;
+}
+
+export interface FixedPlanAmountInput {
+  installmentAmount: number;
+  startYear: number;
+  startMonth: number;
+  indexType: 'none' | 'ipc' | 'icl';
+  indexPeriodMonths: number | null;
+}
+
+/**
+ * Resolves the effective amount for a fixed expense in (year, month):
+ * - Starts from the latest manual/fixed value at or before (year, month), or plan.installmentAmount.
+ * - From that base month onward, every `indexPeriodMonths` elapsed, compounds the selected index
+ *   using actual monthly rates where available and the recent 3-month average for future months.
+ */
+export function resolveFixedAmountForMonth(
+  plan: FixedPlanAmountInput,
+  planHistory: FixedExpenseValuePoint[],
+  indexRates: FixedIndexRateInput[],
+  year: number,
+  month: number,
+): number {
+  const activeVal = resolveFixedExpenseValue(planHistory, year, month);
+  const baseAmount = activeVal ? activeVal.amount : plan.installmentAmount;
+  if (plan.indexType === 'none' || !plan.indexPeriodMonths || plan.indexPeriodMonths <= 0) {
+    return baseAmount;
+  }
+
+  const baseYear = activeVal ? activeVal.effectiveYear : plan.startYear;
+  const baseMonth = activeVal ? activeVal.effectiveMonth : plan.startMonth;
+  const baseTotal = baseYear * 12 + (baseMonth - 1);
+  const targetTotal = year * 12 + (month - 1);
+  const monthsElapsed = targetTotal - baseTotal;
+  if (monthsElapsed <= 0) {
+    return baseAmount;
+  }
+
+  const periodsElapsed = Math.floor(monthsElapsed / plan.indexPeriodMonths);
+  if (periodsElapsed <= 0) {
+    return baseAmount;
+  }
+
+  const matchingRates = indexRates
+    .filter((r) => r.indexName === plan.indexType)
+    .sort((a, b) => a.year * 12 + a.month - (b.year * 12 + b.month));
+  if (matchingRates.length === 0) {
+    return baseAmount;
+  }
+
+  const rateByTotal = new Map<number, number>();
+  for (const r of matchingRates) {
+    rateByTotal.set(r.year * 12 + (r.month - 1), r.value);
+  }
+  const recent = matchingRates.slice(-3).map((r) => r.value);
+  const fallbackRate = recent.reduce((acc, v) => acc + v, 0) / recent.length;
+
+  const totalIndexedMonths = periodsElapsed * plan.indexPeriodMonths;
+  let factor = 1;
+  for (let k = 0; k < totalIndexedMonths; k++) {
+    const r = rateByTotal.get(baseTotal + k) ?? fallbackRate;
+    factor *= 1 + r / 100;
+  }
+
+  return Math.round(baseAmount * factor * 100) / 100;
+}
+
 export type PayPeriodType = 'monthly' | 'weekly' | 'biweekly';
 
 export interface IncomeItemInput {

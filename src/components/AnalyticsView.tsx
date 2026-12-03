@@ -2,13 +2,13 @@ import { es } from '../i18n/es';
 import {
   calculateFullSalarySummary,
   calculateHoursFromTimes,
-  estimateIndexedAdjustment,
   formatCurrency,
   getWorkingDaysInMonth,
-  resolveFixedExpenseValue,
+  resolveFixedAmountForMonth,
 } from '../lib/calculations';
 import {
   getDefaultArgentinaHolidays,
+  isFixedPlanActiveInMonth,
   type CardRecord,
   type ExpenseInstallmentRecord,
   type ExpensePlanRecord,
@@ -57,16 +57,28 @@ export function AnalyticsView({
   for (const inst of installments) {
     if (inst.year !== year || inst.month !== month) continue;
     const plan = plans.find((p) => p.id === inst.planId);
-    let amt = inst.amount;
-    if (plan?.kind === 'fixed') {
-      const fv = resolveFixedExpenseValue(
-        fixedValues.filter((v) => v.planId === plan.id),
-        year,
-        month,
-      );
-      if (fv) amt = fv.amount;
-    }
+    if (plan?.kind === 'fixed') continue;
+    const amt = inst.amount;
     const card = cards.find((c) => c.id === inst.paymentMethodId);
+    const key = card?.id ?? 'fixed';
+    const label = card?.name ?? es.payments.groupFixedNoCard;
+    const prev = sliceMap.get(key);
+    sliceMap.set(key, {
+      label,
+      amount: (prev?.amount ?? 0) + amt,
+      color: card?.colorHex ?? PIE_COLORS[sliceMap.size % PIE_COLORS.length],
+    });
+  }
+  for (const plan of plans) {
+    if (!isFixedPlanActiveInMonth(plan, year, month)) continue;
+    const amt = resolveFixedAmountForMonth(
+      plan,
+      fixedValues.filter((v) => v.planId === plan.id),
+      indexRates,
+      year,
+      month,
+    );
+    const card = cards.find((c) => c.id === plan.paymentMethodId);
     const key = card?.id ?? 'fixed';
     const label = card?.name ?? es.payments.groupFixedNoCard;
     const prev = sliceMap.get(key);
@@ -101,8 +113,19 @@ export function AnalyticsView({
     if (sum === 0 && offset < 0) {
       // Show fixed baseline for historical comparison when no installments recorded
       sum = plans
-        .filter((p) => p.kind === 'fixed')
-        .reduce((acc, p) => acc + p.installmentAmount, 0);
+        .filter((p) => isFixedPlanActiveInMonth(p, y, m))
+        .reduce(
+          (acc, p) =>
+            acc +
+            resolveFixedAmountForMonth(
+              p,
+              fixedValues.filter((v) => v.planId === p.id),
+              indexRates,
+              y,
+              m,
+            ),
+          0,
+        );
     }
     return { label: `${es.app.monthNames[m - 1].slice(0, 3)}`, sum };
   });
@@ -130,21 +153,14 @@ export function AnalyticsView({
     // Fixed expenses (with optional periodic indexation)
     let fixedSum = 0;
     for (const p of plans) {
-      if (p.kind !== 'fixed') continue;
-      const fv = resolveFixedExpenseValue(
+      if (!isFixedPlanActiveInMonth(p, y, m)) continue;
+      fixedSum += resolveFixedAmountForMonth(
+        p,
         fixedValues.filter((v) => v.planId === p.id),
+        indexRates,
         y,
         m,
       );
-      let amt = fv ? fv.amount : p.installmentAmount;
-      if (p.indexType !== 'none' && p.indexPeriodMonths) {
-        const rates = indexRates.filter((r) => r.indexName === p.indexType).map((r) => r.value);
-        const periodsElapsed = Math.floor(offset / p.indexPeriodMonths);
-        if (periodsElapsed > 0 && rates.length > 0) {
-          amt = estimateIndexedAdjustment(amt, periodsElapsed * p.indexPeriodMonths, rates);
-        }
-      }
-      fixedSum += amt;
     }
 
     const dailyHours = calculateHoursFromTimes(defaultStartTime, defaultEndTime) || 10;

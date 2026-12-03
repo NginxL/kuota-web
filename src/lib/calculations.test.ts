@@ -9,10 +9,12 @@ import {
   getWorkingDaysInMonth,
   isPayDateBetweenClosingAndDue,
   resolveCardDatesForMonth,
+  resolveFixedAmountForMonth,
   resolveFixedExpenseValue,
   sortCardsByDueDate,
   summarizeCardInstallments,
 } from './calculations';
+import { isFixedPlanActiveInMonth } from './kuotaStore';
 
 describe('calculateWorkMonthSummary', () => {
   it('computes biweekly hours, pay, monotributo invoice, and monthly total matching Horas laburo', () => {
@@ -178,5 +180,44 @@ describe('calculateHoursFromTimes & getWorkingDaysInMonth', () => {
     expect(getPeriodIndexForDay(16, 'biweekly')).toBe(2);
     expect(getPeriodIndexForDay(8, 'weekly')).toBe(2);
     expect(getPeriodIndexForDay(20, 'monthly')).toBe(1);
+  });
+});
+
+describe('isFixedPlanActiveInMonth & resolveFixedAmountForMonth', () => {
+  it('activates fixed plans from startYear/startMonth until endedAtKey (exclusive)', () => {
+    const plan = {
+      kind: 'fixed' as const,
+      startYear: 2026,
+      startMonth: 12,
+      endedAtKey: '2027-03',
+    };
+    expect(isFixedPlanActiveInMonth(plan, 2026, 11)).toBe(false);
+    expect(isFixedPlanActiveInMonth(plan, 2026, 12)).toBe(true);
+    expect(isFixedPlanActiveInMonth(plan, 2027, 2)).toBe(true);
+    expect(isFixedPlanActiveInMonth(plan, 2027, 3)).toBe(false);
+    expect(isFixedPlanActiveInMonth(plan, 2027, 4)).toBe(false);
+  });
+
+  it('compounds selected index every indexPeriodMonths from base month', () => {
+    const plan = {
+      installmentAmount: 100000,
+      startYear: 2026,
+      startMonth: 12,
+      indexType: 'ipc' as const,
+      indexPeriodMonths: 4,
+    };
+    const rates = [
+      { indexName: 'ipc' as const, year: 2026, month: 12, value: 2 },
+      { indexName: 'ipc' as const, year: 2027, month: 1, value: 2 },
+      { indexName: 'ipc' as const, year: 2027, month: 2, value: 2 },
+      { indexName: 'ipc' as const, year: 2027, month: 3, value: 2 },
+    ];
+    // Months 0..3 after start: no adjustment yet
+    expect(resolveFixedAmountForMonth(plan, [], rates, 2026, 12)).toBe(100000);
+    expect(resolveFixedAmountForMonth(plan, [], rates, 2027, 3)).toBe(100000);
+    // Month 4 after start (2027-04): 1 period of 4 months at 2% -> 100000 * 1.02^4 = 108243.22
+    expect(resolveFixedAmountForMonth(plan, [], rates, 2027, 4)).toBe(108243.22);
+    // Month 5..7 after start: still 1 period
+    expect(resolveFixedAmountForMonth(plan, [], rates, 2027, 5)).toBe(108243.22);
   });
 });
