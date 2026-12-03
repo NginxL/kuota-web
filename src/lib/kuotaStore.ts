@@ -38,6 +38,7 @@ export type IndexType = 'none' | 'ipc' | 'icl';
 export interface ExpensePlanRecord {
   id: string;
   paymentMethodId: string | null;
+  spaceId: string | null;
   description: string;
   category: string;
   kind: ExpenseKind;
@@ -478,6 +479,7 @@ export async function loadKuotaFromSupabase(
     partial.plans = plansRes.data.map((p) => ({
       id: p.id,
       paymentMethodId: p.payment_method_id,
+      spaceId: p.space_id ?? null,
       description: p.description,
       category: p.category,
       kind: p.kind ?? (p.is_recurring_fixed ? 'fixed' : p.total_installments > 1 ? 'installments' : 'single'),

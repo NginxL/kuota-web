@@ -17,6 +17,7 @@ import type {
   FixedExpenseValueRecord,
   IndexRateRecord,
   IndexType,
+  PaymentSpaceRecord,
 } from '../lib/kuotaStore';
 import type { AccentTheme } from '../lib/theme';
 
@@ -26,6 +27,7 @@ interface PaymentsViewProps {
   accent: AccentTheme;
   currency: string;
   currencyFormat: string;
+  spaces: PaymentSpaceRecord[];
   cards: CardRecord[];
   plans: ExpensePlanRecord[];
   installments: ExpenseInstallmentRecord[];
@@ -38,6 +40,7 @@ interface PaymentsViewProps {
     description: string;
     kind: ExpenseKind;
     paymentMethodId: string | null;
+    spaceId: string | null;
     amount: number;
     totalInstallments: number;
     startInstallment: number;
@@ -66,6 +69,7 @@ export function PaymentsView({
   accent,
   currency,
   currencyFormat,
+  spaces,
   cards,
   plans,
   installments,
@@ -80,6 +84,7 @@ export function PaymentsView({
   onSyncIndices,
 }: PaymentsViewProps) {
   const [kindFilter, setKindFilter] = useState<'all' | ExpenseKind>('all');
+  const [spaceFilter, setSpaceFilter] = useState<'all' | 'personal' | string>('all');
   const [showAddModal, setShowAddModal] = useState(false);
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
   const [editingFixedPlan, setEditingFixedPlan] = useState<UnifiedPaymentRow | null>(null);
@@ -89,6 +94,7 @@ export function PaymentsView({
   const [desc, setDesc] = useState('');
   const [kind, setKind] = useState<ExpenseKind>('installments');
   const [cardId, setCardId] = useState<string>(cards[0]?.id ?? '');
+  const [formSpaceId, setFormSpaceId] = useState<string>('');
   const [amount, setAmount] = useState('');
   const [totalInst, setTotalInst] = useState('3');
   const [startInst, setStartInst] = useState('1');
@@ -110,6 +116,13 @@ export function PaymentsView({
         (o) => o.planId === plan.id && o.year === year && o.month === month,
       );
       const effectiveCardId = cardOverride ? cardOverride.paymentMethodId : inst.paymentMethodId;
+      const effectiveCard = effectiveCardId ? cards.find((c) => c.id === effectiveCardId) : null;
+      const effectiveSpaceId = effectiveCard ? effectiveCard.spaceId : plan.spaceId;
+
+      if (spaceFilter === 'personal' && effectiveSpaceId) continue;
+      if (spaceFilter !== 'all' && spaceFilter !== 'personal' && effectiveSpaceId !== spaceFilter) {
+        continue;
+      }
 
       let resolvedAmount = inst.amount;
       let valueSource: 'manual' | 'estimated' | 'indexed' = 'manual';
@@ -146,7 +159,7 @@ export function PaymentsView({
     }
 
     return result;
-  }, [installments, plans, fixedCardOverrides, fixedValues, indexRates, year, month, kindFilter]);
+  }, [installments, plans, cards, fixedCardOverrides, fixedValues, indexRates, year, month, kindFilter, spaceFilter]);
 
   const sortedCards = useMemo(() => sortCardsByDueDate(cards, year, month), [cards, year, month]);
 
@@ -185,14 +198,23 @@ export function PaymentsView({
     return list;
   }, [sortedCards, rows, year, month]);
 
+  const sharedSpaces = useMemo(
+    () => spaces.filter((s) => s.spaceType !== 'personal'),
+    [spaces],
+  );
+
   const handleSubmitNew = (e: FormEvent) => {
     e.preventDefault();
     const numAmount = Number(amount);
     if (!desc.trim() || !Number.isFinite(numAmount)) return;
+    const targetCardId = kind === 'fixed' && cardId === '' ? null : cardId || null;
+    const targetCard = targetCardId ? cards.find((c) => c.id === targetCardId) : null;
+    const resolvedSpaceId = targetCard ? targetCard.spaceId : formSpaceId || null;
     onCreateExpense({
       description: desc.trim(),
       kind,
-      paymentMethodId: kind === 'fixed' && cardId === '' ? null : cardId || null,
+      paymentMethodId: targetCardId,
+      spaceId: resolvedSpaceId,
       amount: numAmount,
       totalInstallments: kind === 'installments' ? Math.max(2, Number(totalInst) || 2) : 1,
       startInstallment: kind === 'installments' ? Math.max(1, Number(startInst) || 1) : 1,
@@ -244,32 +266,57 @@ export function PaymentsView({
         </div>
       )}
 
-      {/* Filtros */}
-      <div className="flex flex-wrap gap-2">
-        {(['all', 'single', 'installments', 'fixed'] as const).map((f) => {
-          const label =
-            f === 'all'
-              ? es.payments.filterAll
-              : f === 'single'
-                ? es.payments.filterSingle
-                : f === 'installments'
-                  ? es.payments.filterInstallments
-                  : es.payments.filterFixed;
-          const active = kindFilter === f;
-          return (
-            <button
-              key={f}
-              type="button"
-              onClick={() => setKindFilter(f)}
-              className={`rounded-full px-3.5 py-1.5 text-xs font-medium transition ${
-                active ? 'text-white' : 'bg-[#171B24] text-[#94A3B8] hover:text-white'
-              }`}
-              style={active ? { backgroundColor: accent.hex } : undefined}
-            >
-              {label}
-            </button>
-          );
-        })}
+      {/* Filtros: Espacio + Tipo */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap gap-1.5 rounded-xl border border-white/10 bg-[#171B24] p-1">
+          {[
+            { id: 'all', label: 'Todos los espacios' },
+            { id: 'personal', label: 'Personal' },
+            ...sharedSpaces.map((s) => ({ id: s.id, label: s.name })),
+          ].map((sp) => {
+            const active = spaceFilter === sp.id;
+            return (
+              <button
+                key={sp.id}
+                type="button"
+                onClick={() => setSpaceFilter(sp.id)}
+                className={`rounded-lg px-3 py-1 text-xs font-medium transition ${
+                  active ? 'text-white' : 'text-[#94A3B8] hover:text-white'
+                }`}
+                style={active ? { backgroundColor: accent.hex } : undefined}
+              >
+                {sp.label}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          {(['all', 'single', 'installments', 'fixed'] as const).map((f) => {
+            const label =
+              f === 'all'
+                ? es.payments.filterAll
+                : f === 'single'
+                  ? es.payments.filterSingle
+                  : f === 'installments'
+                    ? es.payments.filterInstallments
+                    : es.payments.filterFixed;
+            const active = kindFilter === f;
+            return (
+              <button
+                key={f}
+                type="button"
+                onClick={() => setKindFilter(f)}
+                className={`rounded-full px-3.5 py-1.5 text-xs font-medium transition ${
+                  active ? 'text-white' : 'bg-[#171B24] text-[#94A3B8] hover:text-white'
+                }`}
+                style={active ? { backgroundColor: accent.hex } : undefined}
+              >
+                {label}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {/* Grupos */}
@@ -449,6 +496,24 @@ export function PaymentsView({
                 ))}
               </select>
             </div>
+
+            {kind === 'fixed' && cardId === '' && (
+              <div>
+                <label className="mb-1 block text-xs text-[#94A3B8]">Espacio</label>
+                <select
+                  value={formSpaceId}
+                  onChange={(e) => setFormSpaceId(e.target.value)}
+                  className="w-full rounded-lg border border-white/10 bg-[#0F1218] px-3 py-2 text-sm text-white"
+                >
+                  <option value="">Personal</option>
+                  {sharedSpaces.map((sp) => (
+                    <option key={sp.id} value={sp.id}>
+                      {sp.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
 
             {kind === 'installments' && (
               <div className="grid grid-cols-2 gap-3">

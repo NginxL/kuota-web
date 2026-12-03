@@ -421,16 +421,18 @@ export function AppShell({
     description: string;
     kind: ExpenseKind;
     paymentMethodId: string | null;
+    spaceId: string | null;
     amount: number;
     totalInstallments: number;
     startInstallment: number;
     indexType: IndexType;
     indexPeriodMonths: number | null;
   }) => {
-    const planId = `plan-${Date.now()}`;
+    const planId = crypto.randomUUID();
     const newPlan = {
       id: planId,
       paymentMethodId: input.paymentMethodId,
+      spaceId: input.spaceId,
       description: input.description,
       category: 'General',
       kind: input.kind,
@@ -443,7 +445,7 @@ export function AppShell({
       indexPeriodMonths: input.indexPeriodMonths,
     };
     const newInst = {
-      id: `inst-${Date.now()}`,
+      id: crypto.randomUUID(),
       planId,
       paymentMethodId: input.paymentMethodId,
       year,
@@ -461,7 +463,7 @@ export function AppShell({
           ? [
               ...prev.fixedValues,
               {
-                id: `fv-${Date.now()}`,
+                id: crypto.randomUUID(),
                 planId,
                 effectiveYear: year,
                 effectiveMonth: month,
@@ -471,6 +473,42 @@ export function AppShell({
             ]
           : prev.fixedValues,
     }));
+    if (!isDemo && supabase) {
+      supabase.auth.getUser().then(async ({ data }) => {
+        const uid = data.user?.id;
+        if (!uid || !supabase) return;
+        const { error } = await supabase.from('expense_plans').insert({
+          id: planId,
+          user_id: uid,
+          payment_method_id: input.paymentMethodId,
+          space_id: input.spaceId,
+          description: input.description,
+          category: 'General',
+          kind: input.kind,
+          installment_amount: input.amount,
+          total_installments: input.totalInstallments,
+          start_year: year,
+          start_month: month,
+          start_installment: input.startInstallment,
+          is_recurring_fixed: input.kind === 'fixed',
+          index_type: input.indexType,
+          index_period_months: input.indexPeriodMonths,
+        });
+        if (!error) {
+          if (input.kind === 'fixed') {
+            await supabase.from('fixed_expense_values').insert({
+              plan_id: planId,
+              user_id: uid,
+              effective_year: year,
+              effective_month: month,
+              amount: input.amount,
+              source: 'manual',
+            });
+          }
+          setReloadTick((t) => t + 1);
+        }
+      });
+    }
   };
 
   const handleUpdateFixedValue = (planId: string, amount: number, source: 'manual' | 'indexed') => {
@@ -952,6 +990,7 @@ export function AppShell({
               accent={accent}
               currency={state.profile.currency}
               currencyFormat={state.profile.currencyFormat}
+              spaces={state.spaces}
               cards={state.cards}
               plans={state.plans}
               installments={state.installments}
