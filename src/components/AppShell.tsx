@@ -1003,8 +1003,14 @@ export function AppShell({
                   });
                 }
               }}
-              auditLogs={state.auditLogs}
               onExportJson={handleExportJson}
+              onImportJson={(imported) =>
+                setState((prev) => ({
+                  ...prev,
+                  ...imported,
+                  profile: imported.profile ? { ...prev.profile, ...imported.profile } : prev.profile,
+                }))
+              }
             />
           )}
         </div>

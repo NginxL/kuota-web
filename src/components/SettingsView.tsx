@@ -1,8 +1,8 @@
-import { useState } from 'react';
-import { Check, Download, Plus, Trash2 } from 'lucide-react';
+import { useState, type ChangeEvent } from 'react';
+import { Check, Download, Plus, Trash2, Upload } from 'lucide-react';
 import { es } from '../i18n/es';
-import { formatCurrency, isPayDateBetweenClosingAndDue } from '../lib/calculations';
-import type { AuditLogRecord, CardRecord, PaymentDateConfig, UserProfileSettings } from '../lib/kuotaStore';
+import { isPayDateBetweenClosingAndDue } from '../lib/calculations';
+import type { CardRecord, KuotaState, PaymentDateConfig, UserProfileSettings } from '../lib/kuotaStore';
 import { supabase } from '../lib/supabase';
 import { ACCENT_THEMES, type AccentId, type AccentTheme } from '../lib/theme';
 
@@ -20,8 +20,8 @@ interface SettingsViewProps {
   onAddPayDate: (day: number) => void;
   onDeletePayDate: (id: string) => void;
   onToggleCardInPayDate: (payDateId: string, cardId: string) => void;
-  auditLogs: AuditLogRecord[];
   onExportJson: () => void;
+  onImportJson: (data: Partial<KuotaState>) => void;
 }
 
 export function SettingsView({
@@ -38,12 +38,27 @@ export function SettingsView({
   onAddPayDate,
   onDeletePayDate,
   onToggleCardInPayDate,
-  auditLogs,
   onExportJson,
+  onImportJson,
 }: SettingsViewProps) {
   const [newDay, setNewDay] = useState('');
   const [deleteMsg, setDeleteMsg] = useState<string | null>(null);
+  const [importMsg, setImportMsg] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+
+  const handleImportFile = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text) as Partial<KuotaState>;
+      onImportJson(parsed);
+      setImportMsg('Datos importados correctamente.');
+    } catch {
+      setImportMsg('El archivo JSON no tiene un formato válido.');
+    }
+    e.target.value = '';
+  };
 
   const handleAddPayDate = () => {
     const day = Number(newDay);
@@ -150,7 +165,7 @@ export function SettingsView({
         </div>
       </section>
 
-      {/* Apariencia, moneda y valores base */}
+      {/* Apariencia, moneda y Privacidad */}
       <div className="grid gap-6 md:grid-cols-2">
         <section className="rounded-xl border border-white/10 bg-[#171B24] p-5 space-y-4">
           <h2 className="text-base font-medium text-white">{es.settings.appearanceTitle}</h2>
@@ -204,27 +219,6 @@ export function SettingsView({
         </section>
 
         <section className="rounded-xl border border-white/10 bg-[#171B24] p-5 space-y-4">
-          <h2 className="text-base font-medium text-white">{es.settings.baseValuesTitle}</h2>
-          <div>
-            <label className="mb-1 block text-xs text-[#94A3B8]">{es.settings.defaultHourlyRateLabel}</label>
-            <input
-              type="number"
-              min={0}
-              step={100}
-              value={profile.defaultHourlyRate}
-              onChange={(e) => onUpdateProfile({ defaultHourlyRate: Number(e.target.value) || 0 })}
-              className="w-full rounded-lg border border-white/10 bg-[#0F1218] px-3 py-2 text-sm text-white"
-            />
-            <p className="mt-1 text-xs text-[#64748B]">
-              Vista previa: {formatCurrency(profile.defaultHourlyRate, profile.currency, profile.currencyFormat)}
-            </p>
-          </div>
-        </section>
-      </div>
-
-      {/* Privacidad y Auditoría */}
-      <div className="grid gap-6 md:grid-cols-2">
-        <section className="rounded-xl border border-white/10 bg-[#171B24] p-5 space-y-4">
           <h2 className="text-base font-medium text-white">{es.settings.privacyTitle}</h2>
           <div className="flex flex-wrap gap-3">
             <button
@@ -235,6 +229,16 @@ export function SettingsView({
               <Download className="h-4 w-4" />
               {es.settings.exportDataBtn}
             </button>
+            <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-white/15 bg-white/5 px-3 py-2 text-sm text-white hover:bg-white/10">
+              <Upload className="h-4 w-4" />
+              Importar datos (JSON)
+              <input
+                type="file"
+                accept="application/json,.json"
+                onChange={handleImportFile}
+                className="hidden"
+              />
+            </label>
             <button
               type="button"
               onClick={() => setConfirmDelete(true)}
@@ -244,6 +248,7 @@ export function SettingsView({
               {es.settings.deleteAccountBtn}
             </button>
           </div>
+          {importMsg && <p className="text-xs text-emerald-300">{importMsg}</p>}
           {confirmDelete && (
             <div className="rounded-lg border border-rose-500/40 bg-rose-950/30 p-3 text-xs text-rose-200 space-y-2">
               <p>{es.settings.deleteConfirmText}</p>
@@ -266,22 +271,6 @@ export function SettingsView({
             </div>
           )}
           {deleteMsg && <p className="text-xs text-amber-300">{deleteMsg}</p>}
-        </section>
-
-        <section className="rounded-xl border border-white/10 bg-[#171B24] p-5 space-y-3">
-          <h2 className="text-base font-medium text-white">{es.settings.auditTitle}</h2>
-          {auditLogs.length === 0 ? (
-            <p className="text-xs text-[#94A3B8]">{es.settings.auditEmpty}</p>
-          ) : (
-            <ul className="max-h-44 space-y-2 overflow-y-auto text-xs">
-              {auditLogs.map((log) => (
-                <li key={log.id} className="flex items-center justify-between rounded bg-[#0F1218] px-3 py-2">
-                  <span className="font-mono text-[#E2E8F0]">{log.action}</span>
-                  <span className="text-[#64748B]">{new Date(log.createdAt).toLocaleString('es-AR')}</span>
-                </li>
-              ))}
-            </ul>
-          )}
         </section>
       </div>
     </div>
