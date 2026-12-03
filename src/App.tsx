@@ -21,6 +21,10 @@ export default function App() {
 
   useEffect(() => {
     if (!supabase || !session) return;
+    const clean = window.location.pathname.replace(/\/+$/, '').toLowerCase();
+    if (clean === '/signin' || clean === '/register' || clean === '') {
+      window.history.replaceState({}, '', '/inicio');
+    }
     supabase
       .from('profiles')
       .select('accent_id')
@@ -75,6 +79,7 @@ export default function App() {
       await supabase.auth.signOut();
     }
     setDemoMode(false);
+    window.history.pushState({}, '', '/signin');
   };
 
   return (

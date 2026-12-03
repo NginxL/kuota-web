@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { Lock, Mail, ArrowRight, AlertCircle, User } from 'lucide-react';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import { ACCENT_THEMES, type AccentId } from '../lib/theme';
@@ -11,7 +11,22 @@ interface AuthViewProps {
 }
 
 export function AuthView({ accentId, onChangeAccent, onDemoLogin }: AuthViewProps) {
-  const [mode, setMode] = useState<'login' | 'signup'>('login');
+  const [mode, setMode] = useState<'login' | 'signup'>(() =>
+    window.location.pathname.replace(/\/+$/, '').toLowerCase() === '/register' ? 'signup' : 'login',
+  );
+
+  useEffect(() => {
+    const syncUrl = () => {
+      const clean = window.location.pathname.replace(/\/+$/, '').toLowerCase();
+      setMode(clean === '/register' ? 'signup' : 'login');
+    };
+    const clean = window.location.pathname.replace(/\/+$/, '').toLowerCase();
+    if (clean !== '/signin' && clean !== '/register') {
+      window.history.replaceState({}, '', mode === 'signup' ? '/register' : '/signin');
+    }
+    window.addEventListener('popstate', syncUrl);
+    return () => window.removeEventListener('popstate', syncUrl);
+  }, [mode]);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [fullName, setFullName] = useState('');
@@ -226,7 +241,9 @@ export function AuthView({ accentId, onChangeAccent, onDemoLogin }: AuthViewProp
           <button
             type="button"
             onClick={() => {
-              setMode(mode === 'login' ? 'signup' : 'login');
+              const nextMode = mode === 'login' ? 'signup' : 'login';
+              setMode(nextMode);
+              window.history.pushState({}, '', nextMode === 'signup' ? '/register' : '/signin');
               setError(null);
               setInfo(null);
             }}

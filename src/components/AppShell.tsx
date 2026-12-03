@@ -8,6 +8,8 @@ import {
   CreditCard,
   LayoutDashboard,
   LogOut,
+  PanelLeftClose,
+  PanelLeftOpen,
   Settings,
   Users,
 } from 'lucide-react';
@@ -104,6 +106,7 @@ export function AppShell({
     getSectionFromPath(window.location.pathname),
   );
   const [profileModalOpen, setProfileModalOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [reloadTick, setReloadTick] = useState(0);
 
   const navigateToSection = (section: NavSection) => {
@@ -491,16 +494,27 @@ export function AppShell({
   return (
     <div className="min-h-screen md:h-screen md:overflow-hidden bg-[#0F1218] text-[#F1F5F9] flex flex-col md:flex-row">
       {/* Sidebar */}
-      <aside className="w-full md:w-64 md:h-full md:shrink-0 border-b md:border-b-0 md:border-r border-white/10 bg-[#131722] p-4 flex flex-col justify-between gap-4">
+      <aside
+        className={`w-full ${
+          sidebarCollapsed ? 'md:w-16' : 'md:w-64'
+        } md:h-full md:shrink-0 border-b md:border-b-0 md:border-r border-white/10 bg-[#131722] p-3 flex flex-col justify-between gap-4 transition-all duration-200`}
+      >
         <div className="space-y-6">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <KuotaLogo hueRotate={accent.logoHueRotate} />
-              <span className="font-semibold text-white">{es.app.name}</span>
-            </div>
-            <span className="rounded-full border border-white/10 bg-white/5 px-2.5 py-0.5 text-[10px] text-[#94A3B8]">
-              {isDemo ? es.app.demoBadge : es.app.supabaseConnected}
-            </span>
+          <div className={`flex items-center ${sidebarCollapsed ? 'justify-center' : 'justify-between'} gap-2`}>
+            {!sidebarCollapsed && (
+              <div className="flex items-center gap-2">
+                <KuotaLogo hueRotate={accent.logoHueRotate} />
+                <span className="font-semibold text-white">{es.app.name}</span>
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={() => setSidebarCollapsed((v) => !v)}
+              className="hidden md:inline-flex rounded-lg p-1.5 text-[#94A3B8] hover:bg-white/10 hover:text-white"
+              title={sidebarCollapsed ? 'Expandir menú' : 'Colapsar menú'}
+            >
+              {sidebarCollapsed ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
+            </button>
           </div>
 
           <nav className="flex md:flex-col gap-1 overflow-x-auto">
@@ -512,13 +526,16 @@ export function AppShell({
                   key={item.id}
                   type="button"
                   onClick={() => navigateToSection(item.id)}
-                  className={`flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium transition whitespace-nowrap ${
+                  title={item.label}
+                  className={`flex items-center ${
+                    sidebarCollapsed ? 'md:justify-center md:px-2' : 'gap-2.5 px-3'
+                  } rounded-lg py-2 text-sm font-medium transition whitespace-nowrap ${
                     active ? 'text-white' : 'text-[#94A3B8] hover:bg-white/5 hover:text-white'
                   }`}
                   style={active ? { backgroundColor: accent.hex } : undefined}
                 >
                   <Icon className="h-4 w-4 shrink-0" />
-                  <span>{item.label}</span>
+                  {!sidebarCollapsed && <span>{item.label}</span>}
                 </button>
               );
             })}
@@ -526,14 +543,19 @@ export function AppShell({
         </div>
 
         {/* User Avatar & Sign out */}
-        <div className="flex items-center justify-between gap-2 border-t border-white/10 pt-4">
+        <div
+          className={`flex items-center ${
+            sidebarCollapsed ? 'md:flex-col md:gap-2' : 'justify-between gap-2'
+          } border-t border-white/10 pt-3`}
+        >
           <button
             type="button"
             onClick={() => setProfileModalOpen(true)}
+            title={state.profile.fullName || userEmail}
             className="flex items-center gap-2.5 text-left hover:opacity-85 min-w-0"
           >
             {state.profile.avatarUrl ? (
-              <img src={state.profile.avatarUrl} alt="Avatar" className="h-8 w-8 rounded-full object-cover" />
+              <img src={state.profile.avatarUrl} alt="Avatar" className="h-8 w-8 rounded-full object-cover shrink-0" />
             ) : (
               <div
                 className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-semibold text-white"
@@ -542,12 +564,14 @@ export function AppShell({
                 {(state.profile.fullName || userEmail || 'K')[0].toUpperCase()}
               </div>
             )}
-            <div className="truncate">
-              <p className="truncate text-xs font-medium text-white">
-                {state.profile.fullName || userEmail}
-              </p>
-              <p className="truncate text-[10px] text-[#64748B]">{es.profile.title}</p>
-            </div>
+            {!sidebarCollapsed && (
+              <div className="truncate">
+                <p className="truncate text-xs font-medium text-white">
+                  {state.profile.fullName || userEmail}
+                </p>
+                <p className="truncate text-[10px] text-[#64748B]">{es.profile.title}</p>
+              </div>
+            )}
           </button>
 
           <button
