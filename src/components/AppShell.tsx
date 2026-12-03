@@ -423,10 +423,17 @@ export function AppShell({
   }, [isDemo, ownMonthlyIncome, state.spaces, year, month]);
 
   // Compute card totals for DashboardView
-  const { cardTotals, fixedNoCardTotal, fixedNoCardPaid } = useMemo(() => {
+  const { cardTotals, fixedNoCardTotal, fixedNoCardPaid, noCardItems } = useMemo(() => {
     const map = new Map<string, { total: number; paid: number }>();
     let noCardTotal = 0;
     let noCardPaid = 0;
+    const noCardList: {
+      id: string;
+      description: string;
+      total: number;
+      paid: number;
+      paymentDateId: string | null;
+    }[] = [];
 
     for (const inst of state.installments) {
       if (inst.year !== year || inst.month !== month) continue;
@@ -437,6 +444,13 @@ export function AppShell({
       if (!effectiveCardId) {
         noCardTotal += amt;
         if (inst.isPaid) noCardPaid += amt;
+        noCardList.push({
+          id: inst.id,
+          description: plan?.description ?? 'Sin tarjeta',
+          total: amt,
+          paid: inst.isPaid ? amt : 0,
+          paymentDateId: plan?.paymentDateId ?? null,
+        });
       } else {
         const prev = map.get(effectiveCardId) ?? { total: 0, paid: 0 };
         map.set(effectiveCardId, {
@@ -466,6 +480,13 @@ export function AppShell({
       if (!effectiveCardId) {
         noCardTotal += amt;
         if (isPaid) noCardPaid += amt;
+        noCardList.push({
+          id: plan.id,
+          description: plan.description,
+          total: amt,
+          paid: isPaid ? amt : 0,
+          paymentDateId: plan.paymentDateId ?? null,
+        });
       } else {
         const prev = map.get(effectiveCardId) ?? { total: 0, paid: 0 };
         map.set(effectiveCardId, {
@@ -482,6 +503,7 @@ export function AppShell({
       }),
       fixedNoCardTotal: noCardTotal,
       fixedNoCardPaid: noCardPaid,
+      noCardItems: noCardList,
     };
   }, [state.installments, state.plans, state.fixedValues, state.fixedCardOverrides, state.indexRates, state.cards, year, month]);
 
@@ -679,6 +701,7 @@ export function AppShell({
     kind: ExpenseKind;
     paymentMethodId: string | null;
     spaceId: string | null;
+    paymentDateId?: string | null;
     purchaseDate: string | null;
     amount: number;
     totalInstallments: number;
@@ -691,6 +714,7 @@ export function AppShell({
       id: planId,
       paymentMethodId: input.paymentMethodId,
       spaceId: input.spaceId,
+      paymentDateId: input.paymentDateId ?? null,
       description: input.description,
       category: 'General',
       purchaseDate: input.purchaseDate,
@@ -741,6 +765,7 @@ export function AppShell({
           user_id: uid,
           payment_method_id: input.paymentMethodId,
           space_id: input.spaceId,
+          payment_date_id: input.paymentDateId ?? null,
           description: input.description,
           category: 'General',
           purchase_date: input.purchaseDate,
@@ -1226,6 +1251,7 @@ export function AppShell({
               cardTotals={cardTotals}
               fixedNoCardTotal={fixedNoCardTotal}
               fixedNoCardPaid={fixedNoCardPaid}
+              noCardItems={noCardItems}
               paymentDates={state.paymentDates}
             />
           )}
@@ -1561,6 +1587,7 @@ export function AppShell({
               currencyFormat={state.profile.currencyFormat}
               spaces={state.spaces}
               cards={state.cards}
+              paymentDates={state.paymentDates}
               plans={state.plans}
               installments={state.installments}
               fixedValues={state.fixedValues}
@@ -1573,6 +1600,21 @@ export function AppShell({
               onDeleteExpense={handleDeleteExpense}
               onUpdateFixedValue={handleUpdateFixedValue}
               onSetFixedCardOverride={handleSetFixedCardOverride}
+              onSetPlanPaymentDate={(planId, paymentDateId) => {
+                setState((prev) => ({
+                  ...prev,
+                  plans: prev.plans.map((p) =>
+                    p.id === planId ? { ...p, paymentDateId } : p,
+                  ),
+                }));
+                if (!isDemo && supabase) {
+                  supabase
+                    .from('expense_plans')
+                    .update({ payment_date_id: paymentDateId })
+                    .eq('id', planId)
+                    .then(() => {});
+                }
+              }}
               onSyncIndices={handleSyncIndices}
             />
           )}

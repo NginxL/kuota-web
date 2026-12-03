@@ -16,6 +16,14 @@ export interface DashboardCardTotals {
   paid: number;
 }
 
+export interface DashboardNoCardItem {
+  id: string;
+  description: string;
+  total: number;
+  paid: number;
+  paymentDateId: string | null;
+}
+
 interface DashboardViewProps {
   year: number;
   month: number;
@@ -34,6 +42,7 @@ interface DashboardViewProps {
   cardTotals: DashboardCardTotals[];
   fixedNoCardTotal: number;
   fixedNoCardPaid: number;
+  noCardItems?: DashboardNoCardItem[];
   paymentDates: PaymentDateConfig[];
 }
 
@@ -53,11 +62,11 @@ export function DashboardView({
   cardTotals,
   fixedNoCardTotal,
   fixedNoCardPaid,
+  noCardItems = [],
   paymentDates,
 }: DashboardViewProps) {
   const [editingCarryOver, setEditingCarryOver] = useState(false);
   const [carryOverInput, setCarryOverInput] = useState('');
-  const [noCardWave, setNoCardWave] = useState<'wave1' | 'wave2'>('wave1');
 
   const fmt = (v: number) => formatCurrency(v, currency, currencyFormat);
 
@@ -85,6 +94,9 @@ export function DashboardView({
   const wave1PayDates = paymentDates.filter((pd) => pd.dayOfMonth <= 15);
   const wave2PayDates = paymentDates.filter((pd) => pd.dayOfMonth > 15);
 
+  const wave1PayDateIds = new Set(wave1PayDates.map((pd) => pd.id));
+  const wave2PayDateIds = new Set(wave2PayDates.map((pd) => pd.id));
+
   const wave1CardIds = new Set(wave1PayDates.flatMap((pd) => pd.cardIds));
   const wave2CardIds = new Set(wave2PayDates.flatMap((pd) => pd.cardIds));
 
@@ -96,21 +108,31 @@ export function DashboardView({
     (ct) => !wave1CardIds.has(ct.card.id) && !wave2CardIds.has(ct.card.id),
   );
 
+  const wave2NoCardItems = noCardItems.filter(
+    (item) => item.paymentDateId && wave2PayDateIds.has(item.paymentDateId),
+  );
+  const wave1NoCardItems = noCardItems.filter(
+    (item) => !(item.paymentDateId && wave2PayDateIds.has(item.paymentDateId)) && (item.paymentDateId === null || wave1PayDateIds.has(item.paymentDateId) || !wave2PayDateIds.has(item.paymentDateId)),
+  );
+
+  const wave1NoCardTotal = wave1NoCardItems.reduce((acc, i) => acc + i.total, 0);
+  const wave1NoCardPaid = wave1NoCardItems.reduce((acc, i) => acc + i.paid, 0);
+  const wave2NoCardTotal = wave2NoCardItems.reduce((acc, i) => acc + i.total, 0);
+  const wave2NoCardPaid = wave2NoCardItems.reduce((acc, i) => acc + i.paid, 0);
+
   const wave1Total =
-    wave1Cards.reduce((acc, ct) => acc + ct.total, 0) +
-    (noCardWave === 'wave1' ? fixedNoCardTotal : 0);
+    wave1Cards.reduce((acc, ct) => acc + ct.total, 0) + wave1NoCardTotal;
   const wave1Pending =
     wave1Cards.reduce((acc, ct) => acc + (ct.total - ct.paid), 0) +
-    (noCardWave === 'wave1' ? fixedNoCardTotal - fixedNoCardPaid : 0);
+    (wave1NoCardTotal - wave1NoCardPaid);
   const wave1Income = prevMonthQ2Income + effectivePreviousRemainder;
   const wave1PostBalance = wave1Income - wave1Total;
 
   const wave2Total =
-    wave2Cards.reduce((acc, ct) => acc + ct.total, 0) +
-    (noCardWave === 'wave2' ? fixedNoCardTotal : 0);
+    wave2Cards.reduce((acc, ct) => acc + ct.total, 0) + wave2NoCardTotal;
   const wave2Pending =
     wave2Cards.reduce((acc, ct) => acc + (ct.total - ct.paid), 0) +
-    (noCardWave === 'wave2' ? fixedNoCardTotal - fixedNoCardPaid : 0);
+    (wave2NoCardTotal - wave2NoCardPaid);
   const wave2Available = wave1PostBalance + currentMonthQ1Income + extrasAndSharedIncome;
   const wave2EndBalance = wave2Available - wave2Total;
 
@@ -296,29 +318,29 @@ export function DashboardView({
               );
             })}
 
-            {noCardWave === 'wave1' && (
-              <div className="flex items-center justify-between rounded-lg border border-white/10 bg-[#0F1218] px-3 py-2 text-xs">
-                <div className="flex items-center gap-2">
-                  <span className="h-2.5 w-2.5 rounded-full bg-[#64748B]" />
-                  <span className="font-medium text-white">{es.payments.groupFixedNoCard}</span>
-                  <button
-                    type="button"
-                    onClick={() => setNoCardWave('wave2')}
-                    className="rounded border border-white/15 px-1.5 py-0.5 text-[10px] text-[#94A3B8] hover:text-white"
-                  >
-                    Pasar al 16
-                  </button>
+            {wave1NoCardItems.map((item) => {
+              const done = item.total > 0 && item.paid >= item.total;
+              return (
+                <div
+                  key={item.id}
+                  className="flex items-center justify-between rounded-lg border border-white/10 bg-[#0F1218] px-3 py-2 text-xs"
+                >
+                  <div className="flex items-center gap-2">
+                    <span className="h-2.5 w-2.5 rounded-full bg-[#64748B]" />
+                    <span className="font-medium text-white">{item.description}</span>
+                    <span className="text-[10px] text-[#64748B]">Sin tarjeta</span>
+                  </div>
+                  <div className="text-right">
+                    <span className="font-semibold text-white">{fmt(item.total)}</span>
+                    <span className="ml-2 text-[11px] text-[#94A3B8]">
+                      {done ? 'Pagado' : `Pend. ${fmt(item.total - item.paid)}`}
+                    </span>
+                  </div>
                 </div>
-                <div className="text-right">
-                  <span className="font-semibold text-white">{fmt(fixedNoCardTotal)}</span>
-                  <span className="ml-2 text-[11px] text-[#94A3B8]">
-                    Pend. {fmt(fixedNoCardTotal - fixedNoCardPaid)}
-                  </span>
-                </div>
-              </div>
-            )}
+              );
+            })}
 
-            {wave1Cards.length === 0 && noCardWave !== 'wave1' && (
+            {wave1Cards.length === 0 && wave1NoCardItems.length === 0 && (
               <p className="text-xs text-[#64748B]">Sin tarjetas asignadas a fechas ≤ día 15.</p>
             )}
           </div>
@@ -386,29 +408,29 @@ export function DashboardView({
               );
             })}
 
-            {noCardWave === 'wave2' && (
-              <div className="flex items-center justify-between rounded-lg border border-white/10 bg-[#0F1218] px-3 py-2 text-xs">
-                <div className="flex items-center gap-2">
-                  <span className="h-2.5 w-2.5 rounded-full bg-[#64748B]" />
-                  <span className="font-medium text-white">{es.payments.groupFixedNoCard}</span>
-                  <button
-                    type="button"
-                    onClick={() => setNoCardWave('wave1')}
-                    className="rounded border border-white/15 px-1.5 py-0.5 text-[10px] text-[#94A3B8] hover:text-white"
-                  >
-                    Pasar al 1.º
-                  </button>
+            {wave2NoCardItems.map((item) => {
+              const done = item.total > 0 && item.paid >= item.total;
+              return (
+                <div
+                  key={item.id}
+                  className="flex items-center justify-between rounded-lg border border-white/10 bg-[#0F1218] px-3 py-2 text-xs"
+                >
+                  <div className="flex items-center gap-2">
+                    <span className="h-2.5 w-2.5 rounded-full bg-[#64748B]" />
+                    <span className="font-medium text-white">{item.description}</span>
+                    <span className="text-[10px] text-[#64748B]">Sin tarjeta</span>
+                  </div>
+                  <div className="text-right">
+                    <span className="font-semibold text-white">{fmt(item.total)}</span>
+                    <span className="ml-2 text-[11px] text-[#94A3B8]">
+                      {done ? 'Pagado' : `Pend. ${fmt(item.total - item.paid)}`}
+                    </span>
+                  </div>
                 </div>
-                <div className="text-right">
-                  <span className="font-semibold text-white">{fmt(fixedNoCardTotal)}</span>
-                  <span className="ml-2 text-[11px] text-[#94A3B8]">
-                    Pend. {fmt(fixedNoCardTotal - fixedNoCardPaid)}
-                  </span>
-                </div>
-              </div>
-            )}
+              );
+            })}
 
-            {wave2Cards.length === 0 && noCardWave !== 'wave2' && (
+            {wave2Cards.length === 0 && wave2NoCardItems.length === 0 && (
               <p className="text-xs text-[#64748B]">Sin tarjetas asignadas a fechas &gt; día 15.</p>
             )}
           </div>

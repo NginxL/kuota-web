@@ -39,6 +39,7 @@ export interface ExpensePlanRecord {
   id: string;
   paymentMethodId: string | null;
   spaceId: string | null;
+  paymentDateId?: string | null;
   description: string;
   category: string;
   purchaseDate: string | null;
@@ -499,6 +500,7 @@ export async function loadKuotaFromSupabase(
       id: p.id,
       paymentMethodId: p.payment_method_id,
       spaceId: p.space_id ?? null,
+      paymentDateId: p.payment_date_id ?? null,
       description: p.description,
       category: p.category,
       purchaseDate: p.purchase_date ?? null,

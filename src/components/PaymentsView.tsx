@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Check,
   CheckCircle2,
@@ -20,6 +20,9 @@ import {
   sortCardsByDueDate,
 } from '../lib/calculations';
 import {
+  fetchMonotributoCategories,
+  getIibbForCategory,
+  IIBB_PROVINCES,
   isFixedPlanActiveInMonth,
   type CardRecord,
   type ExpenseInstallmentRecord,
@@ -27,8 +30,11 @@ import {
   type ExpensePlanRecord,
   type FixedExpenseCardOverrideRecord,
   type FixedExpenseValueRecord,
+  type IibbProvinceId,
   type IndexRateRecord,
   type IndexType,
+  type MonotributoCategory,
+  type PaymentDateConfig,
   type PaymentSpaceRecord,
 } from '../lib/kuotaStore';
 import type { AccentTheme } from '../lib/theme';
@@ -41,6 +47,7 @@ interface PaymentsViewProps {
   currencyFormat: string;
   spaces: PaymentSpaceRecord[];
   cards: CardRecord[];
+  paymentDates: PaymentDateConfig[];
   plans: ExpensePlanRecord[];
   installments: ExpenseInstallmentRecord[];
   fixedValues: FixedExpenseValueRecord[];
@@ -53,6 +60,7 @@ interface PaymentsViewProps {
     kind: ExpenseKind;
     paymentMethodId: string | null;
     spaceId: string | null;
+    paymentDateId?: string | null;
     purchaseDate: string | null;
     amount: number;
     totalInstallments: number;
@@ -73,6 +81,7 @@ interface PaymentsViewProps {
   onDeleteExpense: (planId: string) => void;
   onUpdateFixedValue: (planId: string, amount: number, source: 'manual' | 'indexed') => void;
   onSetFixedCardOverride: (planId: string, cardId: string | null) => void;
+  onSetPlanPaymentDate: (planId: string, paymentDateId: string | null) => void;
   onSyncIndices: () => Promise<string>;
 }
 
@@ -108,6 +117,7 @@ export function PaymentsView({
   currencyFormat,
   spaces,
   cards,
+  paymentDates,
   plans,
   installments,
   fixedValues,
@@ -119,6 +129,7 @@ export function PaymentsView({
   onUpdateExpense,
   onDeleteExpense,
   onSetFixedCardOverride,
+  onSetPlanPaymentDate,
   onSyncIndices,
 }: PaymentsViewProps) {
   const [kindFilter, setKindFilter] = useState<'all' | ExpenseKind>('all');
@@ -130,13 +141,40 @@ export function PaymentsView({
   const [addingInGroupKey, setAddingInGroupKey] = useState<string | null>(null);
   const [newDesc, setNewDesc] = useState('');
   const [newDate, setNewDate] = useState('');
-  const [newKind, setNewKind] = useState<ExpenseKind>('single');
+  const [newKind, setNewKind] = useState<ExpenseKind | 'monotributo'>('single');
   const [newAmount, setNewAmount] = useState('');
   const [newTotalInst, setNewTotalInst] = useState('3');
   const [newStartInst, setNewStartInst] = useState('1');
   const [newIndexType, setNewIndexType] = useState<IndexType>('none');
   const [newIndexPeriod, setNewIndexPeriod] = useState('4');
   const [newSpaceId, setNewSpaceId] = useState('');
+  const [newPaymentDateId, setNewPaymentDateId] = useState('');
+  const [monoCats, setMonoCats] = useState<MonotributoCategory[]>([]);
+  const [monoLoading, setMonoLoading] = useState(false);
+  const [selectedIibbProv, setSelectedIibbProv] = useState<IibbProvinceId>('none');
+  const [selectedMonoCat, setSelectedMonoCat] = useState('A');
+
+  useEffect(() => {
+    if (newKind !== 'monotributo' || monoCats.length > 0) return;
+    setMonoLoading(true);
+    fetchMonotributoCategories()
+      .then((cats) => {
+        setMonoCats(cats);
+        if (cats.length > 0 && !cats.some((c) => c.categoria === selectedMonoCat)) {
+          setSelectedMonoCat(cats[0].categoria);
+        }
+      })
+      .finally(() => setMonoLoading(false));
+  }, [newKind, monoCats.length, selectedMonoCat]);
+
+  useEffect(() => {
+    if (newKind !== 'monotributo' || monoCats.length === 0) return;
+    const cat = monoCats.find((c) => c.categoria === selectedMonoCat) ?? monoCats[0];
+    if (!cat) return;
+    const iibb = getIibbForCategory(selectedIibbProv, cat.categoria);
+    setNewDesc(iibb > 0 ? `Monotributo Cat. ${cat.categoria} + IIBB` : `Monotributo Cat. ${cat.categoria}`);
+    setNewAmount(String(cat.total + iibb));
+  }, [newKind, monoCats, selectedMonoCat, selectedIibbProv]);
 
   // Inline edit state per installmentId
   const [editingRowId, setEditingRowId] = useState<string | null>(null);
@@ -277,6 +315,7 @@ export function PaymentsView({
     setNewIndexType('none');
     setNewIndexPeriod('4');
     setNewSpaceId(spaceFilter !== 'all' && spaceFilter !== 'personal' ? spaceFilter : '');
+    setNewPaymentDateId('');
     void cardId;
   };
 
@@ -284,7 +323,7 @@ export function PaymentsView({
     const numAmount = Number(newAmount.replace(/\s/g, '').replace(',', '.'));
     if (!newDesc.trim() || !Number.isFinite(numAmount)) return;
     const card = cardId ? cards.find((c) => c.id === cardId) : null;
-    const resolvedKind = newKind;
+    const resolvedKind: ExpenseKind = newKind === 'monotributo' ? 'fixed' : newKind;
     const resolvedSpaceId = card ? card.spaceId : newSpaceId || null;
 
     onCreateExpense({
@@ -292,6 +331,7 @@ export function PaymentsView({
       kind: resolvedKind,
       paymentMethodId: cardId,
       spaceId: resolvedSpaceId,
+      paymentDateId: cardId === null ? newPaymentDateId || null : null,
       purchaseDate: newDate || null,
       amount: numAmount,
       totalInstallments: resolvedKind === 'installments' ? Math.max(2, Number(newTotalInst) || 2) : 1,
@@ -622,6 +662,25 @@ export function PaymentsView({
                                 </div>
                               )}
 
+                              {item.effectiveCardId === null && paymentDates.length > 0 && !isEditing && (
+                                <select
+                                  value={item.plan.paymentDateId ?? ''}
+                                  onChange={(e) =>
+                                    onSetPlanPaymentDate(item.plan.id, e.target.value || null)
+                                  }
+                                  className="rounded border border-white/10 bg-[#0F1218] px-1.5 py-0.5 text-[10px] text-[#94A3B8]"
+                                  title="Fecha de pago"
+                                >
+                                  <option value="">Fecha: 1.º (default)</option>
+                                  {paymentDates.map((pd) => (
+                                    <option key={pd.id} value={pd.id}>
+                                      Día {pd.dayOfMonth}
+                                      {pd.label ? ` · ${pd.label}` : ''}
+                                    </option>
+                                  ))}
+                                </select>
+                              )}
+
                               {item.plan.kind === 'fixed' && !isEditing && (
                                 <>
                                   {item.plan.indexType !== 'none' && item.plan.indexPeriodMonths && (
@@ -735,13 +794,56 @@ export function PaymentsView({
                           <div className="flex flex-wrap items-center gap-1">
                             <select
                               value={newKind}
-                              onChange={(e) => setNewKind(e.target.value as ExpenseKind)}
+                              onChange={(e) =>
+                                setNewKind(e.target.value as ExpenseKind | 'monotributo')
+                              }
                               className="rounded border border-white/15 bg-[#0F1218] px-1.5 py-1 text-[11px] text-white"
                             >
                               <option value="single">Pago único</option>
                               <option value="installments">Cuotas</option>
                               <option value="fixed">Gasto fijo</option>
+                              <option value="monotributo">Monotributo (auto)</option>
                             </select>
+                            {newKind === 'monotributo' && (
+                              <div className="flex flex-wrap items-center gap-1">
+                                {monoLoading ? (
+                                  <span className="text-[10px] text-[#94A3B8]">Cargando ARCA...</span>
+                                ) : (
+                                  <>
+                                    <select
+                                      value={selectedIibbProv}
+                                      onChange={(e) =>
+                                        setSelectedIibbProv(e.target.value as IibbProvinceId)
+                                      }
+                                      className="rounded border border-white/15 bg-[#0F1218] px-1.5 py-1 text-[11px] text-white"
+                                    >
+                                      {IIBB_PROVINCES.map((p) => (
+                                        <option key={p.id} value={p.id}>
+                                          {p.label}
+                                        </option>
+                                      ))}
+                                    </select>
+                                    <select
+                                      value={selectedMonoCat}
+                                      onChange={(e) => setSelectedMonoCat(e.target.value)}
+                                      className="rounded border border-white/15 bg-[#0F1218] px-1.5 py-1 text-[11px] text-white"
+                                    >
+                                      {monoCats.map((c) => {
+                                        const iibb = getIibbForCategory(
+                                          selectedIibbProv,
+                                          c.categoria,
+                                        );
+                                        return (
+                                          <option key={c.categoria} value={c.categoria}>
+                                            Cat. {c.categoria} — {fmt(c.total + iibb)}
+                                          </option>
+                                        );
+                                      })}
+                                    </select>
+                                  </>
+                                )}
+                              </div>
+                            )}
                             {newKind === 'installments' && (
                               <>
                                 <input
@@ -764,18 +866,35 @@ export function PaymentsView({
                               </>
                             )}
                             {group.cardId === null && (
-                              <select
-                                value={newSpaceId}
-                                onChange={(e) => setNewSpaceId(e.target.value)}
-                                className="rounded border border-white/15 bg-[#0F1218] px-1.5 py-1 text-[11px] text-white"
-                              >
-                                <option value="">Personal</option>
-                                {sharedSpaces.map((sp) => (
-                                  <option key={sp.id} value={sp.id}>
-                                    {sp.name}
-                                  </option>
-                                ))}
-                              </select>
+                              <>
+                                <select
+                                  value={newSpaceId}
+                                  onChange={(e) => setNewSpaceId(e.target.value)}
+                                  className="rounded border border-white/15 bg-[#0F1218] px-1.5 py-1 text-[11px] text-white"
+                                >
+                                  <option value="">Personal</option>
+                                  {sharedSpaces.map((sp) => (
+                                    <option key={sp.id} value={sp.id}>
+                                      {sp.name}
+                                    </option>
+                                  ))}
+                                </select>
+                                {paymentDates.length > 0 && (
+                                  <select
+                                    value={newPaymentDateId}
+                                    onChange={(e) => setNewPaymentDateId(e.target.value)}
+                                    className="rounded border border-white/15 bg-[#0F1218] px-1.5 py-1 text-[11px] text-white"
+                                  >
+                                    <option value="">Fecha: 1.º (default)</option>
+                                    {paymentDates.map((pd) => (
+                                      <option key={pd.id} value={pd.id}>
+                                        Día {pd.dayOfMonth}
+                                        {pd.label ? ` · ${pd.label}` : ''}
+                                      </option>
+                                    ))}
+                                  </select>
+                                )}
+                              </>
                             )}
                             {newKind === 'fixed' && (
                               <div className="flex items-center gap-1">
