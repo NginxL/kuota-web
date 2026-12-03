@@ -256,20 +256,21 @@ export function PaymentsView({
     setAddingInGroupKey(groupKey);
     setNewDesc('');
     setNewDate(new Date().toISOString().slice(0, 10));
-    setNewKind(cardId === null ? 'fixed' : 'single');
+    setNewKind('single');
     setNewAmount('');
     setNewTotalInst('3');
     setNewStartInst('1');
     setNewIndexType('none');
     setNewIndexPeriod('4');
     setNewSpaceId(spaceFilter !== 'all' && spaceFilter !== 'personal' ? spaceFilter : '');
+    void cardId;
   };
 
   const handleSaveInlineAdd = (cardId: string | null) => {
-    const numAmount = Number(newAmount);
+    const numAmount = Number(newAmount.replace(/\s/g, '').replace(',', '.'));
     if (!newDesc.trim() || !Number.isFinite(numAmount)) return;
     const card = cardId ? cards.find((c) => c.id === cardId) : null;
-    const resolvedKind = cardId === null ? 'fixed' : newKind;
+    const resolvedKind = newKind;
     const resolvedSpaceId = card ? card.spaceId : newSpaceId || null;
 
     onCreateExpense({
@@ -677,17 +678,15 @@ export function PaymentsView({
                         </td>
                         <td className="px-3 py-2">
                           <div className="flex flex-wrap items-center gap-1">
-                            {group.cardId !== null && (
-                              <select
-                                value={newKind}
-                                onChange={(e) => setNewKind(e.target.value as ExpenseKind)}
-                                className="rounded border border-white/15 bg-[#0F1218] px-1.5 py-1 text-[11px] text-white"
-                              >
-                                <option value="single">Pago único</option>
-                                <option value="installments">Cuotas</option>
-                                <option value="fixed">Gasto fijo</option>
-                              </select>
-                            )}
+                            <select
+                              value={newKind}
+                              onChange={(e) => setNewKind(e.target.value as ExpenseKind)}
+                              className="rounded border border-white/15 bg-[#0F1218] px-1.5 py-1 text-[11px] text-white"
+                            >
+                              <option value="single">Pago único</option>
+                              <option value="installments">Cuotas</option>
+                              <option value="fixed">Gasto fijo</option>
+                            </select>
                             {newKind === 'installments' && (
                               <>
                                 <input
@@ -709,7 +708,7 @@ export function PaymentsView({
                                 />
                               </>
                             )}
-                            {newKind === 'fixed' && group.cardId === null && (
+                            {group.cardId === null && (
                               <select
                                 value={newSpaceId}
                                 onChange={(e) => setNewSpaceId(e.target.value)}

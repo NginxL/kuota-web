@@ -106,7 +106,7 @@ export const es = {
       installments: 'Cuotas',
       fixed: 'Gasto fijo',
     },
-    groupFixedNoCard: 'Gastos fijos (sin tarjeta fija)',
+    groupFixedNoCard: 'Sin tarjeta',
     markCardPaid: 'Pagar tarjeta completa',
     markCardUnpaid: 'Marcar tarjeta pendiente',
     markItemPaid: 'Marcar pagado',
