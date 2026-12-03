@@ -1,5 +1,5 @@
-import { useMemo, useState, type FormEvent } from 'react';
-import { CheckCircle2, Circle, Edit3, Plus, RefreshCw, TrendingUp } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { Check, CheckCircle2, Circle, Pencil, Plus, RefreshCw, Trash2, TrendingUp, X } from 'lucide-react';
 import { es } from '../i18n/es';
 import {
   estimateIndexedAdjustment,
@@ -41,12 +41,22 @@ interface PaymentsViewProps {
     kind: ExpenseKind;
     paymentMethodId: string | null;
     spaceId: string | null;
+    purchaseDate: string | null;
     amount: number;
     totalInstallments: number;
     startInstallment: number;
     indexType: IndexType;
     indexPeriodMonths: number | null;
   }) => void;
+  onUpdateExpense: (input: {
+    planId: string;
+    installmentId: string;
+    description: string;
+    purchaseDate: string | null;
+    amount: number;
+    kind: ExpenseKind;
+  }) => void;
+  onDeleteExpense: (planId: string) => void;
   onUpdateFixedValue: (planId: string, amount: number, source: 'manual' | 'indexed') => void;
   onSetFixedCardOverride: (planId: string, cardId: string | null) => void;
   onSyncIndices: () => Promise<string>;
@@ -59,8 +69,21 @@ interface UnifiedPaymentRow {
   installmentNumber: number;
   amount: number;
   estimatedAmount: number | null;
-  valueSource: 'manual' | 'estimated' | 'indexed';
   isPaid: boolean;
+}
+
+function getInstallmentBadgeClass(current: number, total: number): string {
+  const ratio = total > 0 ? current / total : 0;
+  if (ratio >= 1) {
+    return 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30';
+  }
+  if (ratio >= 0.75) {
+    return 'bg-teal-500/20 text-teal-300 border-teal-500/30';
+  }
+  if (ratio >= 0.4) {
+    return 'bg-amber-500/15 text-amber-300 border-amber-500/30';
+  }
+  return 'bg-white/10 text-[#CBD5E1] border-white/10';
 }
 
 export function PaymentsView({
@@ -79,29 +102,38 @@ export function PaymentsView({
   onToggleInstallmentPaid,
   onToggleCardPaid,
   onCreateExpense,
-  onUpdateFixedValue,
+  onUpdateExpense,
+  onDeleteExpense,
   onSetFixedCardOverride,
   onSyncIndices,
 }: PaymentsViewProps) {
   const [kindFilter, setKindFilter] = useState<'all' | ExpenseKind>('all');
   const [spaceFilter, setSpaceFilter] = useState<'all' | 'personal' | string>('all');
-  const [showAddModal, setShowAddModal] = useState(false);
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
-  const [editingFixedPlan, setEditingFixedPlan] = useState<UnifiedPaymentRow | null>(null);
-  const [fixedAmountInput, setFixedAmountInput] = useState('');
 
-  // Form state for new expense
-  const [desc, setDesc] = useState('');
-  const [kind, setKind] = useState<ExpenseKind>('installments');
-  const [cardId, setCardId] = useState<string>(cards[0]?.id ?? '');
-  const [formSpaceId, setFormSpaceId] = useState<string>('');
-  const [amount, setAmount] = useState('');
-  const [totalInst, setTotalInst] = useState('3');
-  const [startInst, setStartInst] = useState('1');
-  const [indexType, setIndexType] = useState<IndexType>('none');
-  const [indexPeriod, setIndexPeriod] = useState('4');
+  // Inline creation row per group key ('no-card' or card.id)
+  const [addingInGroupKey, setAddingInGroupKey] = useState<string | null>(null);
+  const [newDesc, setNewDesc] = useState('');
+  const [newDate, setNewDate] = useState('');
+  const [newKind, setNewKind] = useState<ExpenseKind>('single');
+  const [newAmount, setNewAmount] = useState('');
+  const [newTotalInst, setNewTotalInst] = useState('3');
+  const [newStartInst, setNewStartInst] = useState('1');
+  const [newIndexType, setNewIndexType] = useState<IndexType>('none');
+  const [newIndexPeriod, setNewIndexPeriod] = useState('4');
+  const [newSpaceId, setNewSpaceId] = useState('');
+
+  // Inline edit state per installmentId
+  const [editingRowId, setEditingRowId] = useState<string | null>(null);
+  const [editDesc, setEditDesc] = useState('');
+  const [editDate, setEditDate] = useState('');
+  const [editAmount, setEditAmount] = useState('');
 
   const fmt = (v: number) => formatCurrency(v, currency, currencyFormat);
+  const sharedSpaces = useMemo(
+    () => spaces.filter((s) => s.spaceType !== 'personal'),
+    [spaces],
+  );
 
   const rows: UnifiedPaymentRow[] = useMemo(() => {
     const result: UnifiedPaymentRow[] = [];
@@ -125,7 +157,6 @@ export function PaymentsView({
       }
 
       let resolvedAmount = inst.amount;
-      let valueSource: 'manual' | 'estimated' | 'indexed' = 'manual';
       let estimatedAmount: number | null = null;
 
       if (plan.kind === 'fixed') {
@@ -133,7 +164,6 @@ export function PaymentsView({
         const activeVal = resolveFixedExpenseValue(planHistory, year, month);
         if (activeVal) {
           resolvedAmount = activeVal.amount;
-          valueSource = activeVal.source;
         }
         if (plan.indexType !== 'none' && plan.indexPeriodMonths) {
           const rates = indexRates
@@ -153,7 +183,6 @@ export function PaymentsView({
         installmentNumber: inst.installmentNumber,
         amount: resolvedAmount,
         estimatedAmount,
-        valueSource,
         isPaid: inst.isPaid,
       });
     }
@@ -163,20 +192,31 @@ export function PaymentsView({
 
   const sortedCards = useMemo(() => sortCardsByDueDate(cards, year, month), [cards, year, month]);
 
-  // Group by card ordered by dueDate asc, plus "Gastos fijos" group at end (or by paid status)
   const groups = useMemo(() => {
-    const list: { key: string; title: string; dueLabel: string; cardId: string | null; items: UnifiedPaymentRow[] }[] = [];
+    const list: {
+      key: string;
+      title: string;
+      dueLabel: string;
+      colorHex: string | null;
+      cardId: string | null;
+      items: UnifiedPaymentRow[];
+    }[] = [];
 
     for (const card of sortedCards) {
+      if (spaceFilter === 'personal' && card.spaceId) continue;
+      if (spaceFilter !== 'all' && spaceFilter !== 'personal' && card.spaceId !== spaceFilter) {
+        continue;
+      }
+
       const items = rows
         .filter((r) => r.effectiveCardId === card.id)
         .sort((a, b) => Number(a.isPaid) - Number(b.isPaid));
-      if (items.length === 0) continue;
       const { dueDate } = resolveCardDatesForMonth(card, year, month);
       list.push({
         key: card.id,
         title: card.name,
         dueLabel: `Vence ${dueDate.getDate()}/${dueDate.getMonth() + 1}`,
+        colorHex: card.colorHex,
         cardId: card.id,
         items,
       });
@@ -185,45 +225,74 @@ export function PaymentsView({
     const noCardItems = rows
       .filter((r) => r.effectiveCardId === null)
       .sort((a, b) => Number(a.isPaid) - Number(b.isPaid));
-    if (noCardItems.length > 0) {
-      list.push({
-        key: 'no-card',
-        title: es.payments.groupFixedNoCard,
-        dueLabel: 'Mensual',
-        cardId: null,
-        items: noCardItems,
-      });
-    }
+
+    list.push({
+      key: 'no-card',
+      title: es.payments.groupFixedNoCard,
+      dueLabel: 'Mensual',
+      colorHex: '#64748B',
+      cardId: null,
+      items: noCardItems,
+    });
 
     return list;
-  }, [sortedCards, rows, year, month]);
+  }, [sortedCards, rows, year, month, spaceFilter]);
 
-  const sharedSpaces = useMemo(
-    () => spaces.filter((s) => s.spaceType !== 'personal'),
-    [spaces],
-  );
+  const openInlineAdd = (groupKey: string, cardId: string | null) => {
+    setAddingInGroupKey(groupKey);
+    setNewDesc('');
+    setNewDate(new Date().toISOString().slice(0, 10));
+    setNewKind(cardId === null ? 'fixed' : 'single');
+    setNewAmount('');
+    setNewTotalInst('3');
+    setNewStartInst('1');
+    setNewIndexType('none');
+    setNewIndexPeriod('4');
+    setNewSpaceId(spaceFilter !== 'all' && spaceFilter !== 'personal' ? spaceFilter : '');
+  };
 
-  const handleSubmitNew = (e: FormEvent) => {
-    e.preventDefault();
-    const numAmount = Number(amount);
-    if (!desc.trim() || !Number.isFinite(numAmount)) return;
-    const targetCardId = kind === 'fixed' && cardId === '' ? null : cardId || null;
-    const targetCard = targetCardId ? cards.find((c) => c.id === targetCardId) : null;
-    const resolvedSpaceId = targetCard ? targetCard.spaceId : formSpaceId || null;
+  const handleSaveInlineAdd = (cardId: string | null) => {
+    const numAmount = Number(newAmount);
+    if (!newDesc.trim() || !Number.isFinite(numAmount)) return;
+    const card = cardId ? cards.find((c) => c.id === cardId) : null;
+    const resolvedKind = cardId === null ? 'fixed' : newKind;
+    const resolvedSpaceId = card ? card.spaceId : newSpaceId || null;
+
     onCreateExpense({
-      description: desc.trim(),
-      kind,
-      paymentMethodId: targetCardId,
+      description: newDesc.trim(),
+      kind: resolvedKind,
+      paymentMethodId: cardId,
       spaceId: resolvedSpaceId,
+      purchaseDate: newDate || null,
       amount: numAmount,
-      totalInstallments: kind === 'installments' ? Math.max(2, Number(totalInst) || 2) : 1,
-      startInstallment: kind === 'installments' ? Math.max(1, Number(startInst) || 1) : 1,
-      indexType: kind === 'fixed' ? indexType : 'none',
-      indexPeriodMonths: kind === 'fixed' && indexType !== 'none' ? Number(indexPeriod) || 4 : null,
+      totalInstallments: resolvedKind === 'installments' ? Math.max(2, Number(newTotalInst) || 2) : 1,
+      startInstallment: resolvedKind === 'installments' ? Math.max(1, Number(newStartInst) || 1) : 1,
+      indexType: resolvedKind === 'fixed' ? newIndexType : 'none',
+      indexPeriodMonths:
+        resolvedKind === 'fixed' && newIndexType !== 'none' ? Number(newIndexPeriod) || 4 : null,
     });
-    setDesc('');
-    setAmount('');
-    setShowAddModal(false);
+    setAddingInGroupKey(null);
+  };
+
+  const startEditRow = (row: UnifiedPaymentRow) => {
+    setEditingRowId(row.installmentId);
+    setEditDesc(row.plan.description);
+    setEditDate(row.plan.purchaseDate ?? '');
+    setEditAmount(String(row.amount));
+  };
+
+  const saveEditRow = (row: UnifiedPaymentRow) => {
+    const numAmt = Number(editAmount);
+    if (!editDesc.trim() || !Number.isFinite(numAmt)) return;
+    onUpdateExpense({
+      planId: row.plan.id,
+      installmentId: row.installmentId,
+      description: editDesc.trim(),
+      purchaseDate: editDate || null,
+      amount: numAmt,
+      kind: row.plan.kind,
+    });
+    setEditingRowId(null);
   };
 
   const handleSync = async () => {
@@ -232,32 +301,21 @@ export function PaymentsView({
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-semibold text-white">{es.payments.title}</h1>
           <p className="text-sm text-[#94A3B8]">{es.payments.subtitle}</p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={handleSync}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/5 px-3 py-2 text-xs font-medium text-white hover:bg-white/10"
-          >
-            <RefreshCw className="h-3.5 w-3.5" />
-            {es.payments.syncIndicesBtn}
-          </button>
-          <button
-            type="button"
-            onClick={() => setShowAddModal(true)}
-            className="inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-sm font-medium text-white"
-            style={{ backgroundColor: accent.hex }}
-          >
-            <Plus className="h-4 w-4" />
-            {es.payments.newExpense}
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={handleSync}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-medium text-white hover:bg-white/10"
+        >
+          <RefreshCw className="h-3.5 w-3.5" />
+          {es.payments.syncIndicesBtn}
+        </button>
       </div>
 
       {syncMessage && (
@@ -291,7 +349,7 @@ export function PaymentsView({
           })}
         </div>
 
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap gap-1.5">
           {(['all', 'single', 'installments', 'fixed'] as const).map((f) => {
             const label =
               f === 'all'
@@ -307,7 +365,7 @@ export function PaymentsView({
                 key={f}
                 type="button"
                 onClick={() => setKindFilter(f)}
-                className={`rounded-full px-3.5 py-1.5 text-xs font-medium transition ${
+                className={`rounded-full px-3 py-1 text-xs font-medium transition ${
                   active ? 'text-white' : 'bg-[#171B24] text-[#94A3B8] hover:text-white'
                 }`}
                 style={active ? { backgroundColor: accent.hex } : undefined}
@@ -319,25 +377,40 @@ export function PaymentsView({
         </div>
       </div>
 
-      {/* Grupos */}
-      {groups.length === 0 ? (
-        <div className="rounded-xl border border-white/10 bg-[#171B24] p-8 text-center text-sm text-[#94A3B8]">
-          {es.payments.emptyPayments}
-        </div>
-      ) : (
-        <div className="space-y-4">
-          {groups.map((group) => {
-            const total = group.items.reduce((acc, i) => acc + i.amount, 0);
-            const allPaid = group.items.every((i) => i.isPaid);
-            return (
-              <section key={group.key} className="rounded-xl border border-white/10 bg-[#171B24] overflow-hidden">
-                <header className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-white/[0.02] px-4 py-3">
-                  <div>
-                    <h2 className="text-sm font-semibold text-white">{group.title}</h2>
-                    <p className="text-xs text-[#64748B]">{group.dueLabel}</p>
-                  </div>
-                  <div className="flex items-center gap-3">
-                    <span className="text-sm font-semibold text-white">{fmt(total)}</span>
+      {/* Tablas por tarjeta + Gastos fijos */}
+      <div className="space-y-4">
+        {groups.map((group) => {
+          const total = group.items.reduce((acc, i) => acc + i.amount, 0);
+          const allPaid = group.items.length > 0 && group.items.every((i) => i.isPaid);
+          const isAddingHere = addingInGroupKey === group.key;
+
+          return (
+            <section
+              key={group.key}
+              className="rounded-xl border border-white/10 bg-[#171B24] overflow-hidden"
+              style={
+                group.colorHex
+                  ? { borderLeftWidth: '4px', borderLeftColor: group.colorHex }
+                  : undefined
+              }
+            >
+              {/* Cabecera de tarjeta */}
+              <header
+                className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 px-4 py-2.5"
+                style={
+                  group.colorHex
+                    ? { backgroundImage: `linear-gradient(90deg, ${group.colorHex}18 0%, transparent 55%)` }
+                    : undefined
+                }
+              >
+                <div className="flex items-center gap-3">
+                  <h2 className="text-sm font-semibold text-white">{group.title}</h2>
+                  <span className="text-xs text-[#94A3B8]">{group.dueLabel}</span>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <span className="text-sm font-semibold text-white mr-1">{fmt(total)}</span>
+                  {group.items.length > 0 && (
                     <button
                       type="button"
                       onClick={() => onToggleCardPaid(group.cardId, !allPaid)}
@@ -345,302 +418,323 @@ export function PaymentsView({
                     >
                       {allPaid ? es.payments.markCardUnpaid : es.payments.markCardPaid}
                     </button>
-                  </div>
-                </header>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => openInlineAdd(group.key, group.cardId)}
+                    title="Agregar gasto en esta tarjeta"
+                    className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium text-white"
+                    style={{ backgroundColor: accent.hex }}
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Agregar
+                  </button>
+                </div>
+              </header>
 
-                <div className="divide-y divide-white/5">
-                  {group.items.map((item) => (
-                    <div
-                      key={item.installmentId}
-                      className={`flex flex-wrap items-center justify-between gap-3 px-4 py-3 ${
-                        item.isPaid ? 'opacity-55' : ''
-                      }`}
-                    >
-                      <div className="flex items-center gap-3">
-                        <button
-                          type="button"
-                          onClick={() => onToggleInstallmentPaid(item.installmentId)}
-                          className="text-[#94A3B8] hover:text-white"
-                          title={item.isPaid ? es.payments.markItemUnpaid : es.payments.markItemPaid}
+              {/* Tabla compacta */}
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-white/5 bg-white/[0.02] text-[11px] text-[#64748B]">
+                    <tr>
+                      <th className="w-9 px-3 py-2"></th>
+                      <th className="px-3 py-2 font-medium">Descripción</th>
+                      <th className="px-3 py-2 font-medium">Fecha</th>
+                      <th className="px-3 py-2 font-medium">Cuotas / Tipo</th>
+                      <th className="px-3 py-2 text-right font-medium">Monto</th>
+                      <th className="w-24 px-3 py-2 text-right font-medium"></th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-white/5">
+                    {group.items.length === 0 && !isAddingHere && (
+                      <tr>
+                        <td colSpan={6} className="px-4 py-3 text-center text-xs text-[#64748B]">
+                          Sin gastos este mes — tocá <strong>+ Agregar</strong> para cargar uno.
+                        </td>
+                      </tr>
+                    )}
+
+                    {group.items.map((item) => {
+                      const isEditing = editingRowId === item.installmentId;
+
+                      return (
+                        <tr
+                          key={item.installmentId}
+                          className={`hover:bg-white/[0.02] ${item.isPaid ? 'opacity-55' : ''}`}
                         >
-                          {item.isPaid ? (
-                            <CheckCircle2 className="h-5 w-5 text-emerald-400" />
-                          ) : (
-                            <Circle className="h-5 w-5" />
-                          )}
-                        </button>
-                        <div>
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className={`text-sm font-medium ${item.isPaid ? 'line-through text-[#94A3B8]' : 'text-white'}`}>
-                              {item.plan.description}
-                            </span>
-                            <span className="rounded bg-white/10 px-2 py-0.5 text-[10px] text-[#CBD5E1]">
-                              {item.plan.kind === 'installments'
-                                ? `${item.installmentNumber}/${item.plan.totalInstallments}`
-                                : es.payments.kindLabels[item.plan.kind]}
-                            </span>
-                            {item.plan.kind === 'fixed' && item.plan.indexType !== 'none' && (
-                              <span className="inline-flex items-center gap-1 rounded bg-amber-500/15 px-2 py-0.5 text-[10px] text-amber-300">
-                                <TrendingUp className="h-3 w-3" />
-                                {item.plan.indexType.toUpperCase()} c/{item.plan.indexPeriodMonths}m
-                              </span>
-                            )}
-                          </div>
-                          {item.estimatedAmount && (
-                            <p className="mt-0.5 text-[11px] text-amber-300/90">
-                              Próximo aumento estimado ({item.plan.indexType.toUpperCase()}): {fmt(item.estimatedAmount)}
-                            </p>
-                          )}
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-3">
-                        {item.plan.kind === 'fixed' && (
-                          <>
-                            <select
-                              value={item.effectiveCardId ?? ''}
-                              onChange={(e) => onSetFixedCardOverride(item.plan.id, e.target.value || null)}
-                              title={es.payments.overrideCardMonthLabel}
-                              className="rounded border border-white/10 bg-[#0F1218] px-2 py-1 text-xs text-[#CBD5E1]"
-                            >
-                              <option value="">{es.payments.noFixedCardOption}</option>
-                              {cards.map((c) => (
-                                <option key={c.id} value={c.id}>
-                                  {c.name}
-                                </option>
-                              ))}
-                            </select>
+                          <td className="px-3 py-2">
                             <button
                               type="button"
-                              onClick={() => {
-                                setEditingFixedPlan(item);
-                                setFixedAmountInput(String(item.amount));
-                              }}
-                              className="rounded border border-white/10 p-1.5 text-[#94A3B8] hover:text-white"
-                              title={es.payments.editFixedValueTitle}
+                              onClick={() => onToggleInstallmentPaid(item.installmentId)}
+                              className="text-[#94A3B8] hover:text-white"
                             >
-                              <Edit3 className="h-3.5 w-3.5" />
+                              {item.isPaid ? (
+                                <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+                              ) : (
+                                <Circle className="h-4 w-4" />
+                              )}
                             </button>
-                          </>
-                        )}
-                        <span className="min-w-[100px] text-right text-sm font-semibold text-white">
-                          {fmt(item.amount)}
-                        </span>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </section>
-            );
-          })}
-        </div>
-      )}
+                          </td>
 
-      {/* Modal Nuevo Gasto */}
-      {showAddModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-          <form
-            onSubmit={handleSubmitNew}
-            className="w-full max-w-md rounded-2xl border border-white/10 bg-[#171B24] p-6 space-y-4"
-          >
-            <h3 className="text-lg font-semibold text-white">{es.payments.newExpense}</h3>
+                          <td className="px-3 py-2">
+                            {isEditing ? (
+                              <input
+                                value={editDesc}
+                                onChange={(e) => setEditDesc(e.target.value)}
+                                className="w-full rounded border border-white/15 bg-[#0F1218] px-2 py-1 text-xs text-white"
+                              />
+                            ) : (
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span
+                                  className={`font-medium ${
+                                    item.isPaid ? 'line-through text-[#94A3B8]' : 'text-white'
+                                  }`}
+                                >
+                                  {item.plan.description}
+                                </span>
+                                {item.estimatedAmount && (
+                                  <span className="inline-flex items-center gap-0.5 text-[10px] text-amber-300">
+                                    <TrendingUp className="h-3 w-3" />
+                                    Est. {fmt(item.estimatedAmount)}
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                          </td>
 
-            <div>
-              <label className="mb-1 block text-xs text-[#94A3B8]">{es.payments.descriptionLabel}</label>
-              <input
-                required
-                value={desc}
-                onChange={(e) => setDesc(e.target.value)}
-                className="w-full rounded-lg border border-white/10 bg-[#0F1218] px-3 py-2 text-sm text-white"
-              />
-            </div>
+                          <td className="px-3 py-2 text-[#94A3B8]">
+                            {isEditing ? (
+                              <input
+                                type="date"
+                                value={editDate}
+                                onChange={(e) => setEditDate(e.target.value)}
+                                className="rounded border border-white/15 bg-[#0F1218] px-2 py-1 text-xs text-white"
+                              />
+                            ) : item.plan.purchaseDate ? (
+                              item.plan.purchaseDate
+                            ) : (
+                              '—'
+                            )}
+                          </td>
 
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="mb-1 block text-xs text-[#94A3B8]">Tipo</label>
-                <select
-                  value={kind}
-                  onChange={(e) => setKind(e.target.value as ExpenseKind)}
-                  className="w-full rounded-lg border border-white/10 bg-[#0F1218] px-3 py-2 text-sm text-white"
-                >
-                  <option value="single">{es.payments.kindLabels.single}</option>
-                  <option value="installments">{es.payments.kindLabels.installments}</option>
-                  <option value="fixed">{es.payments.kindLabels.fixed}</option>
-                </select>
+                          <td className="px-3 py-2">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {item.plan.kind === 'installments' ? (
+                                <span
+                                  className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${getInstallmentBadgeClass(
+                                    item.installmentNumber,
+                                    item.plan.totalInstallments,
+                                  )}`}
+                                >
+                                  {item.installmentNumber}/{item.plan.totalInstallments}
+                                </span>
+                              ) : (
+                                <span className="rounded-full border border-white/10 bg-white/5 px-2 py-0.5 text-[10px] text-[#CBD5E1]">
+                                  {es.payments.kindLabels[item.plan.kind]}
+                                </span>
+                              )}
+
+                              {item.plan.kind === 'fixed' && (
+                                <select
+                                  value={item.effectiveCardId ?? ''}
+                                  onChange={(e) =>
+                                    onSetFixedCardOverride(item.plan.id, e.target.value || null)
+                                  }
+                                  className="rounded border border-white/10 bg-[#0F1218] px-1.5 py-0.5 text-[10px] text-[#94A3B8]"
+                                >
+                                  <option value="">Sin tarjeta</option>
+                                  {cards.map((c) => (
+                                    <option key={c.id} value={c.id}>
+                                      {c.name}
+                                    </option>
+                                  ))}
+                                </select>
+                              )}
+                            </div>
+                          </td>
+
+                          <td className="px-3 py-2 text-right font-mono font-semibold text-white">
+                            {isEditing ? (
+                              <input
+                                type="number"
+                                step="0.01"
+                                value={editAmount}
+                                onChange={(e) => setEditAmount(e.target.value)}
+                                className="w-28 rounded border border-white/15 bg-[#0F1218] px-2 py-1 text-right text-xs text-white"
+                              />
+                            ) : (
+                              fmt(item.amount)
+                            )}
+                          </td>
+
+                          <td className="px-3 py-2 text-right">
+                            <div className="inline-flex items-center gap-1.5">
+                              {isEditing ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => saveEditRow(item)}
+                                    className="rounded bg-emerald-600 p-1 text-white"
+                                    title="Guardar"
+                                  >
+                                    <Check className="h-3.5 w-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditingRowId(null)}
+                                    className="rounded bg-white/10 p-1 text-[#CBD5E1]"
+                                    title="Cancelar"
+                                  >
+                                    <X className="h-3.5 w-3.5" />
+                                  </button>
+                                </>
+                              ) : (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => startEditRow(item)}
+                                    className="rounded p-1 text-[#94A3B8] hover:bg-white/10 hover:text-white"
+                                    title="Editar"
+                                  >
+                                    <Pencil className="h-3.5 w-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => onDeleteExpense(item.plan.id)}
+                                    className="rounded p-1 text-rose-400/75 hover:bg-rose-500/15 hover:text-rose-300"
+                                    title="Eliminar"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+
+                    {/* Fila inline para crear gasto en esta tarjeta */}
+                    {isAddingHere && (
+                      <tr className="bg-white/[0.04]">
+                        <td className="px-3 py-2 text-[#64748B]">+</td>
+                        <td className="px-3 py-2">
+                          <input
+                            autoFocus
+                            value={newDesc}
+                            onChange={(e) => setNewDesc(e.target.value)}
+                            placeholder="Descripción..."
+                            className="w-full rounded border border-white/15 bg-[#0F1218] px-2 py-1 text-xs text-white"
+                          />
+                        </td>
+                        <td className="px-3 py-2">
+                          <input
+                            type="date"
+                            value={newDate}
+                            onChange={(e) => setNewDate(e.target.value)}
+                            className="rounded border border-white/15 bg-[#0F1218] px-2 py-1 text-xs text-white"
+                          />
+                        </td>
+                        <td className="px-3 py-2">
+                          <div className="flex flex-wrap items-center gap-1">
+                            {group.cardId !== null && (
+                              <select
+                                value={newKind}
+                                onChange={(e) => setNewKind(e.target.value as ExpenseKind)}
+                                className="rounded border border-white/15 bg-[#0F1218] px-1.5 py-1 text-[11px] text-white"
+                              >
+                                <option value="single">Pago único</option>
+                                <option value="installments">Cuotas</option>
+                                <option value="fixed">Gasto fijo</option>
+                              </select>
+                            )}
+                            {newKind === 'installments' && (
+                              <>
+                                <input
+                                  type="number"
+                                  min={1}
+                                  value={newStartInst}
+                                  onChange={(e) => setNewStartInst(e.target.value)}
+                                  className="w-12 rounded border border-white/15 bg-[#0F1218] px-1.5 py-1 text-[11px] text-white"
+                                  title="Cuota inicial"
+                                />
+                                <span className="text-[#64748B]">/</span>
+                                <input
+                                  type="number"
+                                  min={2}
+                                  value={newTotalInst}
+                                  onChange={(e) => setNewTotalInst(e.target.value)}
+                                  className="w-12 rounded border border-white/15 bg-[#0F1218] px-1.5 py-1 text-[11px] text-white"
+                                  title="Total cuotas"
+                                />
+                              </>
+                            )}
+                            {newKind === 'fixed' && group.cardId === null && (
+                              <select
+                                value={newSpaceId}
+                                onChange={(e) => setNewSpaceId(e.target.value)}
+                                className="rounded border border-white/15 bg-[#0F1218] px-1.5 py-1 text-[11px] text-white"
+                              >
+                                <option value="">Personal</option>
+                                {sharedSpaces.map((sp) => (
+                                  <option key={sp.id} value={sp.id}>
+                                    {sp.name}
+                                  </option>
+                                ))}
+                              </select>
+                            )}
+                            {newKind === 'fixed' && (
+                              <select
+                                value={newIndexType}
+                                onChange={(e) => setNewIndexType(e.target.value as IndexType)}
+                                className="rounded border border-white/15 bg-[#0F1218] px-1.5 py-1 text-[11px] text-white"
+                              >
+                                <option value="none">Sin índice</option>
+                                <option value="ipc">IPC</option>
+                                <option value="icl">ICL</option>
+                              </select>
+                            )}
+                          </div>
+                        </td>
+                        <td className="px-3 py-2 text-right">
+                          <input
+                            type="number"
+                            step="0.01"
+                            value={newAmount}
+                            onChange={(e) => setNewAmount(e.target.value)}
+                            placeholder="0.00"
+                            className="w-28 rounded border border-white/15 bg-[#0F1218] px-2 py-1 text-right text-xs text-white"
+                          />
+                        </td>
+                        <td className="px-3 py-2 text-right">
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => handleSaveInlineAdd(group.cardId)}
+                              className="rounded bg-emerald-600 p-1 text-white"
+                              title="Guardar"
+                            >
+                              <Check className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setAddingInGroupKey(null)}
+                              className="rounded bg-white/10 p-1 text-[#CBD5E1]"
+                              title="Cancelar"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
               </div>
-              <div>
-                <label className="mb-1 block text-xs text-[#94A3B8]">{es.payments.amountLabel}</label>
-                <input
-                  required
-                  type="number"
-                  step="0.01"
-                  value={amount}
-                  onChange={(e) => setAmount(e.target.value)}
-                  className="w-full rounded-lg border border-white/10 bg-[#0F1218] px-3 py-2 text-sm text-white"
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="mb-1 block text-xs text-[#94A3B8]">{es.payments.cardLabel}</label>
-              <select
-                value={cardId}
-                onChange={(e) => setCardId(e.target.value)}
-                className="w-full rounded-lg border border-white/10 bg-[#0F1218] px-3 py-2 text-sm text-white"
-              >
-                {kind === 'fixed' && <option value="">{es.payments.noFixedCardOption}</option>}
-                {cards.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {kind === 'fixed' && cardId === '' && (
-              <div>
-                <label className="mb-1 block text-xs text-[#94A3B8]">Espacio</label>
-                <select
-                  value={formSpaceId}
-                  onChange={(e) => setFormSpaceId(e.target.value)}
-                  className="w-full rounded-lg border border-white/10 bg-[#0F1218] px-3 py-2 text-sm text-white"
-                >
-                  <option value="">Personal</option>
-                  {sharedSpaces.map((sp) => (
-                    <option key={sp.id} value={sp.id}>
-                      {sp.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-
-            {kind === 'installments' && (
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="mb-1 block text-xs text-[#94A3B8]">{es.payments.totalInstallmentsLabel}</label>
-                  <input
-                    type="number"
-                    min={2}
-                    max={120}
-                    value={totalInst}
-                    onChange={(e) => setTotalInst(e.target.value)}
-                    className="w-full rounded-lg border border-white/10 bg-[#0F1218] px-3 py-2 text-sm text-white"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs text-[#94A3B8]">{es.payments.startInstallmentLabel}</label>
-                  <input
-                    type="number"
-                    min={1}
-                    value={startInst}
-                    onChange={(e) => setStartInst(e.target.value)}
-                    className="w-full rounded-lg border border-white/10 bg-[#0F1218] px-3 py-2 text-sm text-white"
-                  />
-                </div>
-              </div>
-            )}
-
-            {kind === 'fixed' && (
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="mb-1 block text-xs text-[#94A3B8]">{es.payments.indexTypeLabel}</label>
-                  <select
-                    value={indexType}
-                    onChange={(e) => setIndexType(e.target.value as IndexType)}
-                    className="w-full rounded-lg border border-white/10 bg-[#0F1218] px-3 py-2 text-sm text-white"
-                  >
-                    <option value="none">{es.payments.indexNone}</option>
-                    <option value="ipc">{es.payments.indexIpc}</option>
-                    <option value="icl">{es.payments.indexIcl}</option>
-                  </select>
-                </div>
-                {indexType !== 'none' && (
-                  <div>
-                    <label className="mb-1 block text-xs text-[#94A3B8]">{es.payments.indexPeriodLabel}</label>
-                    <input
-                      type="number"
-                      min={1}
-                      max={24}
-                      value={indexPeriod}
-                      onChange={(e) => setIndexPeriod(e.target.value)}
-                      className="w-full rounded-lg border border-white/10 bg-[#0F1218] px-3 py-2 text-sm text-white"
-                    />
-                  </div>
-                )}
-              </div>
-            )}
-
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setShowAddModal(false)}
-                className="rounded-lg border border-white/10 px-4 py-2 text-sm text-[#94A3B8]"
-              >
-                {es.app.cancel}
-              </button>
-              <button
-                type="submit"
-                className="rounded-lg px-4 py-2 text-sm font-medium text-white"
-                style={{ backgroundColor: accent.hex }}
-              >
-                {es.app.save}
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
-
-      {/* Modal Editar Valor Gasto Fijo (propagación hacia adelante) */}
-      {editingFixedPlan && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-          <div className="w-full max-w-sm rounded-2xl border border-white/10 bg-[#171B24] p-6 space-y-4">
-            <h3 className="text-base font-semibold text-white">{es.payments.editFixedValueTitle}</h3>
-            <p className="text-xs text-[#94A3B8]">
-              {editingFixedPlan.plan.description} — {es.payments.editFixedValueHint}
-            </p>
-            <input
-              type="number"
-              step="0.01"
-              value={fixedAmountInput}
-              onChange={(e) => setFixedAmountInput(e.target.value)}
-              className="w-full rounded-lg border border-white/10 bg-[#0F1218] px-3 py-2 text-sm text-white"
-            />
-            {editingFixedPlan.estimatedAmount && (
-              <button
-                type="button"
-                onClick={() => setFixedAmountInput(String(editingFixedPlan.estimatedAmount))}
-                className="text-xs text-amber-300 underline"
-              >
-                Usar estimado por índice ({fmt(editingFixedPlan.estimatedAmount)})
-              </button>
-            )}
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setEditingFixedPlan(null)}
-                className="rounded-lg border border-white/10 px-3 py-1.5 text-sm text-[#94A3B8]"
-              >
-                {es.app.cancel}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const val = Number(fixedAmountInput);
-                  if (Number.isFinite(val)) {
-                    onUpdateFixedValue(editingFixedPlan.plan.id, val, 'manual');
-                  }
-                  setEditingFixedPlan(null);
-                }}
-                className="rounded-lg px-4 py-1.5 text-sm font-medium text-white"
-                style={{ backgroundColor: accent.hex }}
-              >
-                {es.app.save}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+            </section>
+          );
+        })}
+      </div>
     </div>
   );
 }

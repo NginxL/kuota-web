@@ -422,6 +422,7 @@ export function AppShell({
     kind: ExpenseKind;
     paymentMethodId: string | null;
     spaceId: string | null;
+    purchaseDate: string | null;
     amount: number;
     totalInstallments: number;
     startInstallment: number;
@@ -435,6 +436,7 @@ export function AppShell({
       spaceId: input.spaceId,
       description: input.description,
       category: 'General',
+      purchaseDate: input.purchaseDate,
       kind: input.kind,
       installmentAmount: input.amount,
       totalInstallments: input.totalInstallments,
@@ -484,6 +486,7 @@ export function AppShell({
           space_id: input.spaceId,
           description: input.description,
           category: 'General',
+          purchase_date: input.purchaseDate,
           kind: input.kind,
           installment_amount: input.amount,
           total_installments: input.totalInstallments,
@@ -508,6 +511,96 @@ export function AppShell({
           setReloadTick((t) => t + 1);
         }
       });
+    }
+  };
+
+  const handleUpdateExpense = (input: {
+    planId: string;
+    installmentId: string;
+    description: string;
+    purchaseDate: string | null;
+    amount: number;
+    kind: ExpenseKind;
+  }) => {
+    setState((prev) => ({
+      ...prev,
+      plans: prev.plans.map((p) =>
+        p.id === input.planId
+          ? {
+              ...p,
+              description: input.description,
+              purchaseDate: input.purchaseDate,
+              installmentAmount: input.amount,
+            }
+          : p,
+      ),
+      installments: prev.installments.map((i) =>
+        i.id === input.installmentId ? { ...i, amount: input.amount } : i,
+      ),
+      fixedValues:
+        input.kind === 'fixed'
+          ? [
+              ...prev.fixedValues.filter(
+                (v) =>
+                  !(
+                    v.planId === input.planId &&
+                    v.effectiveYear === year &&
+                    v.effectiveMonth === month
+                  ),
+              ),
+              {
+                id: crypto.randomUUID(),
+                planId: input.planId,
+                effectiveYear: year,
+                effectiveMonth: month,
+                amount: input.amount,
+                source: 'manual' as const,
+              },
+            ]
+          : prev.fixedValues,
+    }));
+
+    if (!isDemo && supabase) {
+      supabase.auth.getUser().then(async ({ data }) => {
+        const uid = data.user?.id;
+        if (!uid || !supabase) return;
+        await supabase
+          .from('expense_plans')
+          .update({
+            description: input.description,
+            purchase_date: input.purchaseDate,
+            installment_amount: input.amount,
+          })
+          .eq('id', input.planId);
+        await supabase
+          .from('expense_installments')
+          .update({ amount: input.amount })
+          .eq('id', input.installmentId);
+        if (input.kind === 'fixed') {
+          await supabase.from('fixed_expense_values').upsert(
+            {
+              plan_id: input.planId,
+              user_id: uid,
+              effective_year: year,
+              effective_month: month,
+              amount: input.amount,
+              source: 'manual',
+            },
+            { onConflict: 'plan_id,effective_year,effective_month' },
+          );
+        }
+      });
+    }
+  };
+
+  const handleDeleteExpense = (planId: string) => {
+    setState((prev) => ({
+      ...prev,
+      plans: prev.plans.filter((p) => p.id !== planId),
+      installments: prev.installments.filter((i) => i.planId !== planId),
+    }));
+    if (!isDemo && supabase) {
+      supabase.from('expense_plans').delete().eq('id', planId).then(() => {});
     }
   };
 
@@ -1000,6 +1093,8 @@ export function AppShell({
               onToggleInstallmentPaid={handleToggleInstallmentPaid}
               onToggleCardPaid={handleToggleCardPaid}
               onCreateExpense={handleCreateExpense}
+              onUpdateExpense={handleUpdateExpense}
+              onDeleteExpense={handleDeleteExpense}
               onUpdateFixedValue={handleUpdateFixedValue}
               onSetFixedCardOverride={handleSetFixedCardOverride}
               onSyncIndices={handleSyncIndices}
