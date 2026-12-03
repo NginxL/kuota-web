@@ -54,6 +54,24 @@ export type NavSection =
   | 'analytics'
   | 'settings';
 
+const SECTION_TO_PATH: Record<NavSection, string> = {
+  dashboard: '/inicio',
+  salary: '/sueldo',
+  payments: '/pagos',
+  cards: '/tarjetas',
+  family: '/espacios',
+  analytics: '/analiticas',
+  settings: '/configuracion',
+};
+
+function getSectionFromPath(pathname: string): NavSection {
+  const clean = pathname.replace(/\/+$/, '').toLowerCase();
+  const match = (Object.entries(SECTION_TO_PATH) as [NavSection, string][]).find(
+    ([, path]) => path === clean,
+  );
+  return match ? match[0] : 'dashboard';
+}
+
 interface AppShellProps {
   userEmail: string;
   isDemo: boolean;
@@ -82,9 +100,30 @@ export function AppShell({
   const now = new Date();
   const [year, setYear] = useState(now.getFullYear());
   const [month, setMonth] = useState(now.getMonth() + 1);
-  const [activeSection, setActiveSection] = useState<NavSection>('dashboard');
+  const [activeSection, setActiveSection] = useState<NavSection>(() =>
+    getSectionFromPath(window.location.pathname),
+  );
   const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [reloadTick, setReloadTick] = useState(0);
+
+  const navigateToSection = (section: NavSection) => {
+    setActiveSection(section);
+    const targetPath = SECTION_TO_PATH[section];
+    if (window.location.pathname !== targetPath) {
+      window.history.pushState({}, '', targetPath);
+    }
+  };
+
+  useEffect(() => {
+    const onPopState = () => {
+      setActiveSection(getSectionFromPath(window.location.pathname));
+    };
+    window.addEventListener('popstate', onPopState);
+    if (window.location.pathname === '/' || window.location.pathname === '') {
+      window.history.replaceState({}, '', SECTION_TO_PATH.dashboard);
+    }
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
 
   const cacheKey = isDemo ? 'kuota_salary_cache_demo' : 'kuota_salary_cache_user';
 
@@ -472,7 +511,7 @@ export function AppShell({
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => setActiveSection(item.id)}
+                  onClick={() => navigateToSection(item.id)}
                   className={`flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium transition whitespace-nowrap ${
                     active ? 'text-white' : 'text-[#94A3B8] hover:bg-white/5 hover:text-white'
                   }`}
