@@ -935,6 +935,7 @@ export function AppShell({
 
           {activeSection === 'family' && (
             <FamilySpacesView
+              userEmail={userEmail}
               accent={accent}
               spaces={state.spaces}
               cards={state.cards}
@@ -981,13 +982,14 @@ export function AppShell({
                   supabase.from('payment_methods').update({ space_id: spaceId }).eq('id', cardId);
                 }
               }}
-              onInviteMember={(spaceId, email) =>
+              onInviteMember={(spaceId, email) => {
+                const inviteId = crypto.randomUUID();
                 setState((prev) => ({
                   ...prev,
                   householdMembers: [
                     ...prev.householdMembers,
                     {
-                      id: crypto.randomUUID(),
+                      id: inviteId,
                       householdId: spaceId,
                       spaceId,
                       email,
@@ -995,14 +997,47 @@ export function AppShell({
                       status: 'pending',
                     },
                   ],
-                }))
-              }
-              onRemoveMember={(memberId) =>
+                }));
+                if (!isDemo && supabase) {
+                  supabase.auth.getUser().then(async ({ data }) => {
+                    const uid = data.user?.id;
+                    if (!uid || !supabase) return;
+                    await supabase.from('space_invites').insert({
+                      id: inviteId,
+                      space_id: spaceId,
+                      inviter_id: uid,
+                      invited_email: email,
+                      role: 'editor',
+                      status: 'pending',
+                    });
+                  });
+                }
+              }}
+              onRemoveMember={(memberId) => {
                 setState((prev) => ({
                   ...prev,
                   householdMembers: prev.householdMembers.filter((m) => m.id !== memberId),
-                }))
-              }
+                }));
+                if (!isDemo && supabase) {
+                  supabase.from('space_invites').delete().eq('id', memberId);
+                }
+              }}
+              onRespondInvite={(inviteId, accept) => {
+                setState((prev) => ({
+                  ...prev,
+                  householdMembers: accept
+                    ? prev.householdMembers.map((m) =>
+                        m.id === inviteId ? { ...m, status: 'active' } : m,
+                      )
+                    : prev.householdMembers.filter((m) => m.id !== inviteId),
+                }));
+                if (!isDemo && supabase) {
+                  supabase
+                    .from('space_invites')
+                    .update({ status: accept ? 'accepted' : 'declined' })
+                    .eq('id', inviteId);
+                }
+              }}
             />
           )}
 

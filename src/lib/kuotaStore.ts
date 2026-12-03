@@ -395,6 +395,7 @@ export async function loadKuotaFromSupabase(
     incomeItemsRes,
     sideJobsRes,
     sideJobEntriesRes,
+    spaceInvitesRes,
     auditRes,
   ] = await Promise.all([
     supabase.from('profiles').select('*').eq('id', userId).maybeSingle(),
@@ -409,6 +410,7 @@ export async function loadKuotaFromSupabase(
     supabase.from('income_items').select('*'),
     supabase.from('side_jobs').select('*'),
     supabase.from('side_job_entries').select('*'),
+    supabase.from('space_invites').select('*'),
     supabase.from('audit_logs').select('*').order('created_at', { ascending: false }).limit(20),
   ]);
 
@@ -558,6 +560,19 @@ export async function loadKuotaFromSupabase(
       entryDate: e.entry_date,
       notes: e.notes ?? '',
     }));
+  }
+
+  if (spaceInvitesRes.data) {
+    partial.householdMembers = spaceInvitesRes.data
+      .filter((inv) => inv.status !== 'declined')
+      .map((inv) => ({
+        id: inv.id,
+        householdId: inv.space_id,
+        spaceId: inv.space_id,
+        email: inv.invited_email,
+        role: inv.role ?? 'editor',
+        status: inv.status === 'accepted' ? 'active' : 'pending',
+      }));
   }
 
   if (auditRes.data) {
