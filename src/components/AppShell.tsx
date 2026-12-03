@@ -984,6 +984,8 @@ export function AppShell({
               }}
               onInviteMember={(spaceId, email) => {
                 const inviteId = crypto.randomUUID();
+                const inviterName = state.profile.fullName || userEmail;
+                const spaceName = state.spaces.find((s) => s.id === spaceId)?.name ?? 'Compartido';
                 setState((prev) => ({
                   ...prev,
                   householdMembers: [
@@ -995,6 +997,8 @@ export function AppShell({
                       email,
                       role: 'editor',
                       status: 'pending',
+                      inviterName,
+                      inviterEmail: userEmail,
                     },
                   ],
                 }));
@@ -1006,9 +1010,19 @@ export function AppShell({
                       id: inviteId,
                       space_id: spaceId,
                       inviter_id: uid,
+                      inviter_name: inviterName,
+                      inviter_email: userEmail,
                       invited_email: email,
                       role: 'editor',
                       status: 'pending',
+                    });
+                    await supabase.functions.invoke('invite-space-member', {
+                      body: {
+                        invitedEmail: email,
+                        spaceName,
+                        inviterName,
+                        redirectTo: `${window.location.origin}/register`,
+                      },
                     });
                   });
                 }

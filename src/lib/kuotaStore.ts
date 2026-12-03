@@ -151,6 +151,8 @@ export interface HouseholdMemberRecord {
   email: string;
   role: 'owner' | 'editor' | 'viewer';
   status?: 'active' | 'pending';
+  inviterName?: string;
+  inviterEmail?: string;
 }
 
 export interface AuditLogRecord {
@@ -572,6 +574,8 @@ export async function loadKuotaFromSupabase(
         email: inv.invited_email,
         role: inv.role ?? 'editor',
         status: inv.status === 'accepted' ? 'active' : 'pending',
+        inviterName: inv.inviter_name ?? '',
+        inviterEmail: inv.inviter_email ?? '',
       }));
   }
 

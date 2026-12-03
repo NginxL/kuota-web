@@ -156,7 +156,9 @@ export function FamilySpacesView({
                 className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-xs"
               >
                 <span className="text-amber-200">
-                  Te invitaron al espacio <strong>{sp?.name ?? 'Compartido'}</strong>.
+                  Te invitó{' '}
+                  <strong>{inv.inviterName || inv.inviterEmail || 'Alguien'}</strong>{' '}
+                  al espacio <strong>{sp?.name ?? 'Compartido'}</strong>.
                 </span>
                 <div className="flex items-center gap-2">
                   <button
