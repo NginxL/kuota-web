@@ -157,7 +157,33 @@ export function ProfileModal({
       setStatusMsg('Tu navegador no soporta WebAuthn / Passkeys.');
       return;
     }
-    setStatusMsg(es.profile.passkeysHint);
+    try {
+      const mfaAny = supabase.auth.mfa as unknown as {
+        webauthn?: {
+          register?: (opts: { friendlyName?: string }) => Promise<{ error?: { message: string } | null }>;
+        };
+      };
+      if (mfaAny.webauthn?.register) {
+        const { error } = await mfaAny.webauthn.register({ friendlyName: 'Kuota Passkey' });
+        if (error) {
+          setStatusMsg(error.message);
+          return;
+        }
+        setStatusMsg('Passkey registrada correctamente.');
+        return;
+      }
+      const { error } = await supabase.auth.mfa.enroll({
+        factorType: 'webauthn' as 'totp',
+        friendlyName: 'Kuota Passkey',
+      });
+      if (error) {
+        setStatusMsg(error.message);
+        return;
+      }
+      setStatusMsg('Passkey registrada correctamente.');
+    } catch (err) {
+      setStatusMsg(err instanceof Error ? err.message : es.profile.passkeysHint);
+    }
   };
 
   return (
