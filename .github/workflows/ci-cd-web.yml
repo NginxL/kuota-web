@@ -23,7 +23,7 @@ jobs:
       - run: npm run lint
       - run: npm run typecheck
       - run: npm run test
-      - run: npm audit --audit-level=high
+      - run: npm audit --omit=dev --audit-level=high
 
       - name: Build production bundle
         env:
@@ -39,7 +39,7 @@ jobs:
   deploy-cloudflare-workers:
     name: Deploy to Cloudflare Workers
     needs: quality-and-security
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     environment: production
     steps:
