@@ -124,6 +124,11 @@ export function ProfileModal({
       setStatusMsg(es.profile.demoProfileNote);
       return;
     }
+    const { data: existingFactors } = await supabase.auth.mfa.listFactors();
+    const unverified = existingFactors?.totp?.filter((f) => f.status !== 'verified') ?? [];
+    for (const f of unverified) {
+      await supabase.auth.mfa.unenroll({ factorId: f.id });
+    }
     const { data, error } = await supabase.auth.mfa.enroll({ factorType: 'totp', friendlyName: 'Kuota TOTP' });
     if (error) {
       setStatusMsg(error.message);
@@ -180,7 +185,11 @@ export function ProfileModal({
         friendlyName: 'Kuota Passkey',
       });
       if (error) {
-        setStatusMsg(error.message);
+        setStatusMsg(
+          error.message.toLowerCase().includes('disabled for webauthn')
+            ? 'Passkeys (WebAuthn) está deshabilitado en Supabase Dashboard → Authentication → MFA.'
+            : error.message,
+        );
         return;
       }
       setStatusMsg('Passkey registrada correctamente.');
