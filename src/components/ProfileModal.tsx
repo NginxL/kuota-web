@@ -32,6 +32,7 @@ export function ProfileModal({
 
   // TOTP MFA state
   const [totpQr, setTotpQr] = useState<string | null>(null);
+  const [totpSecret, setTotpSecret] = useState<string | null>(null);
   const [totpFactorId, setTotpFactorId] = useState<string | null>(null);
   const [totpCode, setTotpCode] = useState('');
   const [mfaVerified, setMfaVerified] = useState(false);
@@ -130,6 +131,7 @@ export function ProfileModal({
     }
     setTotpFactorId(data.id);
     setTotpQr(data.totp.qr_code);
+    setTotpSecret(data.totp.secret);
   };
 
   const handleVerifyTotp = async () => {
@@ -143,6 +145,7 @@ export function ProfileModal({
     } else {
       setMfaVerified(true);
       setTotpQr(null);
+      setTotpSecret(null);
       setTotpCode('');
       setStatusMsg(es.profile.mfaEnabled);
     }
@@ -284,6 +287,24 @@ export function ProfileModal({
           {totpQr && (
             <div className="rounded-lg border border-white/10 bg-[#0F1218] p-3 space-y-2">
               <img src={totpQr} alt="QR TOTP" className="mx-auto h-36 w-36 rounded bg-white p-1" />
+              {totpSecret && (
+                <div className="rounded border border-white/10 bg-[#171B24] px-2.5 py-2 text-[11px] text-[#94A3B8] space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span>¿No podés escanear el QR? Ingresá esta clave manual:</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(totpSecret);
+                        setStatusMsg('Clave secreta TOTP copiada.');
+                      }}
+                      className="rounded border border-white/15 px-2 py-0.5 text-[11px] text-white hover:bg-white/10"
+                    >
+                      Copiar
+                    </button>
+                  </div>
+                  <p className="break-all font-mono text-xs text-white select-all">{totpSecret}</p>
+                </div>
+              )}
               <div className="flex gap-2">
                 <input
                   value={totpCode}
