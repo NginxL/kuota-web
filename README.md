@@ -37,6 +37,12 @@ flowchart LR
 - **Espacios compartidos:** Invitaciones por email con roles (`editor` / `viewer`) y visibilidad de ingresos compartidos.
 - **Privacidad y seguridad (IRAM-ISO/IEC 27001, 27002, 27701 y Ley 25.326):** MFA TOTP (`aal2`), CSP estricta, exportación JSON (portabilidad) y eliminación total de cuenta (derecho al olvido).
 
+## Capturas de pantalla
+
+| Dashboard (Olas de pago) | Liquidación de Sueldo y Horas | Pagos, Cuotas y Gastos Fijos |
+|---|---|---|
+| ![Dashboard](./docs/screenshots/dashboard.png) | ![Sueldo](./docs/screenshots/salary.png) | ![Pagos](./docs/screenshots/payments.png) |
+
 ## Desarrollo local
 
 ```bash
