@@ -23,7 +23,13 @@ export default function App() {
     setAccentId(id);
     saveAccent(id);
     if (supabase && session) {
-      supabase.from('profiles').update({ accent_id: id }).eq('id', session.user.id).then(() => {});
+      supabase
+        .from('profiles')
+        .update({ accent_id: id })
+        .eq('id', session.user.id)
+        .then(({ error }) => {
+          if (error) console.error('[kuota] Error saving accent:', error);
+        });
     }
   };
 
@@ -154,6 +160,16 @@ export default function App() {
   const handleSignOut = async () => {
     if (supabase && session) {
       await supabase.auth.signOut();
+    }
+    try {
+      for (let i = localStorage.length - 1; i >= 0; i--) {
+        const k = localStorage.key(i);
+        if (k && k.startsWith('kuota_salary_cache_')) {
+          localStorage.removeItem(k);
+        }
+      }
+    } catch {
+      // ignore storage errors
     }
     setDemoMode(false);
     window.history.pushState({}, '', '/signin');

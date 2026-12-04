@@ -1,5 +1,5 @@
 import type { CardNetwork } from '../components/CardsView';
-import { type ClosingRuleType, type PayPeriodType } from './calculations';
+import { getWorkingDaysInMonth, type ClosingRuleType, type PayPeriodType } from './calculations';
 import { supabase } from './supabase';
 
 export interface PaymentSpaceRecord {
@@ -298,7 +298,99 @@ export function createEmptyState(year: number, month: number): KuotaState {
 }
 
 export function createDemoState(year: number, month: number): KuotaState {
-  return createEmptyState(year, month);
+  const base = createEmptyState(year, month);
+  const key = getMonthKey(year, month);
+  const demoCardId = 'demo-card-visa';
+  const demoPlanId = 'demo-plan-internet';
+  const demoPlan2Id = 'demo-plan-notebook';
+
+  return {
+    ...base,
+    profile: {
+      ...base.profile,
+      fullName: 'Usuario Demo',
+      salaryEnabled: true,
+      payPeriod: 'biweekly',
+    },
+    cards: [
+      {
+        id: demoCardId,
+        userId: 'demo',
+        name: 'Visa Demo',
+        dueDay: 10,
+        closingDay: 28,
+        closingRuleType: 'fixed_day',
+        closingOrdinal: null,
+        closingWeekday: null,
+        dueOffsetDays: null,
+        colorHex: '#0F766E',
+        network: 'visa',
+        spaceId: null,
+      },
+    ],
+    plans: [
+      {
+        id: demoPlanId,
+        paymentMethodId: demoCardId,
+        spaceId: null,
+        paymentDateId: null,
+        description: 'Internet Fibra',
+        category: 'Servicios',
+        purchaseDate: null,
+        kind: 'fixed',
+        installmentAmount: 45000,
+        totalInstallments: 1,
+        startYear: year,
+        startMonth: month,
+        startInstallment: 1,
+        endedAtKey: null,
+        indexType: 'none',
+        indexPeriodMonths: null,
+      },
+      {
+        id: demoPlan2Id,
+        paymentMethodId: demoCardId,
+        spaceId: null,
+        paymentDateId: null,
+        description: 'Notebook (6 cuotas)',
+        category: 'Tecnología',
+        purchaseDate: null,
+        kind: 'installments',
+        installmentAmount: 120000,
+        totalInstallments: 6,
+        startYear: year,
+        startMonth: month,
+        startInstallment: 1,
+        endedAtKey: null,
+        indexType: 'none',
+        indexPeriodMonths: null,
+      },
+    ],
+    installments: [
+      {
+        id: 'demo-inst-1',
+        planId: demoPlan2Id,
+        paymentMethodId: demoCardId,
+        year,
+        month,
+        installmentNumber: 1,
+        amount: 120000,
+        isPaid: false,
+      },
+    ],
+    workEntriesByMonth: {
+      [key]: getWorkingDaysInMonth(year, month, base.holidaysByMonth[key] ?? [])
+        .slice(0, 10)
+        .map((d) => ({
+          id: `demo-w-${key}-${d}`,
+          day: d,
+          inTime: '07:00',
+          outTime: '17:00',
+          hours: 10,
+          notes: '',
+        })),
+    },
+  };
 }
 
 export async function fetchArgentinaDatosIndices(): Promise<IndexRateRecord[]> {
@@ -440,6 +532,31 @@ export async function loadKuotaFromSupabase(
     supabase.from('salary_month_states').select('*').eq('user_id', userId),
   ]);
 
+  const queryErrors = [
+    profileRes,
+    spacesRes,
+    cardsRes,
+    payDatesRes,
+    payDateCardsRes,
+    plansRes,
+    instRes,
+    fixedValRes,
+    fixedCardRes,
+    incomeItemsRes,
+    sideJobsRes,
+    sideJobEntriesRes,
+    spaceInvitesRes,
+    sharedBalancesRes,
+    auditRes,
+    salaryMonthStatesRes,
+  ]
+    .filter((r) => r.error)
+    .map((r) => r.error!.message);
+
+  if (queryErrors.length > 0) {
+    console.error('[kuota] Error loading from Supabase:', queryErrors);
+  }
+
   const partial: Partial<KuotaState> = {};
 
   if (profileRes.data) {
@@ -448,13 +565,17 @@ export async function loadKuotaFromSupabase(
       currency: profileRes.data.currency ?? 'ARS',
       currencyFormat: profileRes.data.currency_format ?? 'es-AR',
       defaultHourlyRate: Number(profileRes.data.default_hourly_rate ?? 7500),
-      defaultStartTime: '07:00',
-      defaultEndTime: '17:00',
-      includeHolidaysInAuto: false,
+      defaultStartTime: profileRes.data.default_start_time ?? '07:00',
+      defaultEndTime: profileRes.data.default_end_time ?? '17:00',
+      includeHolidaysInAuto: Boolean(profileRes.data.include_holidays_in_auto ?? false),
       salaryEnabled: Boolean(profileRes.data.salary_enabled ?? false),
       payPeriod: (profileRes.data.pay_period as PayPeriodType) ?? 'biweekly',
       avatarUrl: profileRes.data.avatar_url ?? null,
-      carryOverOverride: null,
+      carryOverOverride:
+        profileRes.data.carry_over_override !== null &&
+        profileRes.data.carry_over_override !== undefined
+          ? Number(profileRes.data.carry_over_override)
+          : null,
     };
   }
 
@@ -581,14 +702,14 @@ export async function loadKuotaFromSupabase(
     partial.sideJobEntries = sideJobEntriesRes.data.map((e) => ({
       id: e.id,
       sideJobId: e.side_job_id,
-      description: e.notes || 'Trabajo aparte',
+      description: e.description || e.notes || 'Trabajo aparte',
       rateType: Number(e.hours) > 0 ? 'hourly' : 'fixed',
       hours: Number(e.hours),
       hourlyRate: Number(e.hours) > 0 ? Number(e.amount) / Number(e.hours) : 0,
       amount: Number(e.amount),
-      currency: 'ARS',
-      collected: false,
-      collectedAt: null,
+      currency: (e.currency === 'USD' ? 'USD' : 'ARS') as 'ARS' | 'USD',
+      collected: Boolean(e.collected ?? false),
+      collectedAt: e.collected_at ?? null,
       entryDate: e.entry_date,
       notes: e.notes ?? '',
     }));

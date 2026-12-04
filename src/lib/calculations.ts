@@ -437,3 +437,23 @@ export function getPeriodIndexForDay(day: number, payPeriod: PayPeriodType): num
   // weekly: 1-7 -> 1, 8-14 -> 2, 15-21 -> 3, 22-28 -> 4, 29-31 -> 5
   return Math.min(5, Math.ceil(day / 7));
 }
+
+/**
+ * Returns the previous calendar year and month (1..12) for a given (year, month).
+ */
+export function getPreviousYearMonth(year: number, month: number): { year: number; month: number } {
+  return month === 1 ? { year: year - 1, month: 12 } : { year, month: month - 1 };
+}
+
+/**
+ * Returns true if a side-job entry belongs to the target YYYY-MM month.
+ */
+export function isSideJobEntryInMonth(
+  entryDate: string | null | undefined,
+  collectedAt: string | null | undefined,
+  targetMonthKey: string,
+): boolean {
+  const ref = (collectedAt || entryDate || '').slice(0, 7);
+  if (!ref) return true;
+  return ref === targetMonthKey;
+}

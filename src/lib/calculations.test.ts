@@ -6,8 +6,10 @@ import {
   calculateWorkMonthSummary,
   estimateIndexedAdjustment,
   getPeriodIndexForDay,
+  getPreviousYearMonth,
   getWorkingDaysInMonth,
   isPayDateBetweenClosingAndDue,
+  isSideJobEntryInMonth,
   resolveCardDatesForMonth,
   resolveFixedAmountForMonth,
   resolveFixedExpenseValue,
@@ -273,5 +275,18 @@ describe('isFixedPlanActiveInMonth & resolveFixedAmountForMonth', () => {
     expect(resolveFixedAmountForMonth(plan, [], rates, 2027, 4)).toBe(108243.22);
     // Month 5..7 after start: still 1 period
     expect(resolveFixedAmountForMonth(plan, [], rates, 2027, 5)).toBe(108243.22);
+  });
+});
+
+describe('getPreviousYearMonth & isSideJobEntryInMonth', () => {
+  it('wraps January back to December of previous year for monthly salary arrears', () => {
+    expect(getPreviousYearMonth(2026, 12)).toEqual({ year: 2026, month: 11 });
+    expect(getPreviousYearMonth(2027, 1)).toEqual({ year: 2026, month: 12 });
+  });
+
+  it('filters side job entries by collectedAt or entryDate month', () => {
+    expect(isSideJobEntryInMonth('2026-12-05', null, '2026-12')).toBe(true);
+    expect(isSideJobEntryInMonth('2026-11-28', '2026-12-02T10:00:00Z', '2026-12')).toBe(true);
+    expect(isSideJobEntryInMonth('2026-11-28', null, '2026-12')).toBe(false);
   });
 });

@@ -18,7 +18,9 @@ import {
   calculateFullSalarySummary,
   calculateHoursFromTimes,
   getPeriodIndexForDay,
+  getPreviousYearMonth,
   getWorkingDaysInMonth,
+  isSideJobEntryInMonth,
   resolveFixedAmountForMonth,
   type PayPeriodType,
 } from '../lib/calculations';
@@ -115,8 +117,11 @@ export function AppShell({
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [reloadTick, setReloadTick] = useState(0);
   const [currentUserId, setCurrentUserId] = useState<string>(isDemo ? 'me' : '');
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [isInitialLoading, setIsInitialLoading] = useState<boolean>(!isDemo && Boolean(supabase));
   const pendingSalarySavesRef = useRef<Record<string, number>>({});
   const invoicingLockRef = useRef<Record<string, boolean>>({});
+  const loadSeqRef = useRef(0);
 
   const navigateToSection = (section: NavSection) => {
     setActiveSection(section);
@@ -137,25 +142,32 @@ export function AppShell({
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
-  const cacheKey = isDemo ? 'kuota_salary_cache_demo' : 'kuota_salary_cache_user';
+  const cacheKey = isDemo
+    ? 'kuota_salary_cache_demo'
+    : currentUserId
+      ? `kuota_salary_cache_${currentUserId}`
+      : null;
 
   const [state, setState] = useState<KuotaState>(() => {
     const base = isDemo
       ? createDemoState(now.getFullYear(), now.getMonth() + 1)
       : createEmptyState(now.getFullYear(), now.getMonth() + 1);
-    try {
-      const raw = localStorage.getItem(cacheKey);
-      if (raw) {
-        const cached = JSON.parse(raw) as Partial<KuotaState>;
-        return { ...base, ...cached };
+    if (isDemo) {
+      try {
+        const raw = localStorage.getItem('kuota_salary_cache_demo');
+        if (raw) {
+          const cached = JSON.parse(raw) as Partial<KuotaState>;
+          return { ...base, ...cached };
+        }
+      } catch {
+        // ignore cache errors
       }
-    } catch {
-      // ignore cache errors
     }
     return base;
   });
 
   useEffect(() => {
+    if (!cacheKey) return;
     try {
       localStorage.setItem(
         cacheKey,
@@ -186,6 +198,12 @@ export function AppShell({
   const stateRef = useRef(state);
   stateRef.current = state;
 
+  const notifyDbError = (action: string, error: unknown) => {
+    const msg = error instanceof Error ? error.message : String((error as { message?: string })?.message ?? error);
+    console.error(`[kuota] ${action}:`, error);
+    setSyncError(`Error al guardar (${action}): ${msg}`);
+  };
+
   const persistSalaryMonthState = async (
     targetMonthKey: string,
     payload: {
@@ -207,8 +225,8 @@ export function AppShell({
       (pendingSalarySavesRef.current[targetMonthKey] ?? 0) + 1;
     try {
       await saveSalaryMonthStateToSupabase(uid, targetMonthKey, payload);
-    } catch {
-      // logged in saveSalaryMonthStateToSupabase
+    } catch (err) {
+      notifyDbError(`sueldo ${targetMonthKey}`, err);
     } finally {
       pendingSalarySavesRef.current[targetMonthKey] = Math.max(
         0,
@@ -220,63 +238,54 @@ export function AppShell({
   useEffect(() => {
     if (isDemo || !supabase) return;
     let cancelled = false;
-    supabase.auth.getUser().then(async ({ data }) => {
-      const uid = data.user?.id;
-      if (!uid || cancelled) return;
-      setCurrentUserId(uid);
-      const loaded = await loadKuotaFromSupabase(uid, year, month);
-      if (cancelled) return;
-      setState((prev) => {
-        const dbItems = loaded.incomeItems ?? [];
-        const dbIds = new Set(dbItems.map((i) => i.id));
-        const localOnly = prev.incomeItems.filter((pi) => !dbIds.has(pi.id));
-        const mergedIncomeItems = [
-          ...dbItems.map((li) => {
-            const existing = prev.incomeItems.find((pi) => pi.id === li.id);
-            return existing
-              ? {
-                  ...li,
-                  effectiveYear: existing.effectiveYear,
-                  effectiveMonth: existing.effectiveMonth,
-                  endedAtKey: existing.endedAtKey,
-                }
-              : li;
-          }),
-          ...localOnly,
-        ];
-
-        const mergeMonthRecord = <T,>(
-          prevRec: Record<string, T>,
-          loadedRec: Record<string, T> | undefined,
-        ): Record<string, T> => {
-          const next = { ...prevRec, ...(loadedRec ?? {}) };
-          for (const mk of Object.keys(pendingSalarySavesRef.current)) {
-            if ((pendingSalarySavesRef.current[mk] ?? 0) > 0 && mk in prevRec) {
-              next[mk] = prevRec[mk];
+    const seq = ++loadSeqRef.current;
+    supabase.auth
+      .getUser()
+      .then(async ({ data, error }) => {
+        if (error) throw error;
+        const uid = data.user?.id;
+        if (!uid || cancelled || seq !== loadSeqRef.current) return;
+        setCurrentUserId(uid);
+        const loaded = await loadKuotaFromSupabase(uid, year, month);
+        if (cancelled || seq !== loadSeqRef.current) return;
+        setState((prev) => {
+          const mergeMonthRecord = <T,>(
+            prevRec: Record<string, T>,
+            loadedRec: Record<string, T> | undefined,
+          ): Record<string, T> => {
+            const next = { ...(loadedRec ?? {}) };
+            for (const mk of Object.keys(pendingSalarySavesRef.current)) {
+              if ((pendingSalarySavesRef.current[mk] ?? 0) > 0 && mk in prevRec) {
+                next[mk] = prevRec[mk];
+              }
             }
-          }
-          return next;
-        };
+            return next;
+          };
 
-        return {
-          ...prev,
-          ...loaded,
-          profile: loaded.profile ? { ...prev.profile, ...loaded.profile } : prev.profile,
-          incomeItems: mergedIncomeItems,
-          workEntriesByMonth: mergeMonthRecord(prev.workEntriesByMonth, loaded.workEntriesByMonth),
-          salaryPeriodsByMonth: mergeMonthRecord(
-            prev.salaryPeriodsByMonth,
-            loaded.salaryPeriodsByMonth,
-          ),
-          holidaysByMonth: mergeMonthRecord(prev.holidaysByMonth, loaded.holidaysByMonth),
-          salaryHistory: mergeMonthRecord(prev.salaryHistory, loaded.salaryHistory),
-          sideJobEntries:
-            loaded.sideJobEntries && loaded.sideJobEntries.length > 0
-              ? loaded.sideJobEntries
-              : prev.sideJobEntries,
-        };
+          return {
+            ...prev,
+            ...loaded,
+            profile: loaded.profile ? { ...prev.profile, ...loaded.profile } : prev.profile,
+            incomeItems: loaded.incomeItems ?? prev.incomeItems,
+            workEntriesByMonth: mergeMonthRecord(prev.workEntriesByMonth, loaded.workEntriesByMonth),
+            salaryPeriodsByMonth: mergeMonthRecord(
+              prev.salaryPeriodsByMonth,
+              loaded.salaryPeriodsByMonth,
+            ),
+            holidaysByMonth: mergeMonthRecord(prev.holidaysByMonth, loaded.holidaysByMonth),
+            salaryHistory: mergeMonthRecord(prev.salaryHistory, loaded.salaryHistory),
+            sideJobEntries: loaded.sideJobEntries ?? prev.sideJobEntries,
+          };
+        });
+      })
+      .catch((err) => {
+        if (!cancelled) notifyDbError('cargar datos', err);
+      })
+      .finally(() => {
+        if (!cancelled && seq === loadSeqRef.current) {
+          setIsInitialLoading(false);
+        }
       });
-    });
     return () => {
       cancelled = true;
     };
@@ -322,33 +331,55 @@ export function AppShell({
     [state.salaryPeriodsByMonth, monthKey, state.profile.defaultHourlyRate],
   );
 
-  // Compute own monthly salary income (only when salary module is enabled or entries/side jobs exist)
+  // Compute own monthly salary income:
+  // When payPeriod === 'monthly', month M's available salary comes from month M-1 (invoiced/collected in arrears).
   const ownMonthlyIncome = useMemo(() => {
     const collectedSideJobsTotal = state.sideJobEntries
-      .filter((e) => e.collected && e.currency === state.profile.currency)
+      .filter(
+        (e) =>
+          e.collected &&
+          e.currency === state.profile.currency &&
+          isSideJobEntryInMonth(e.entryDate, e.collectedAt, monthKey),
+      )
       .reduce((acc, e) => acc + e.amount, 0);
-    if (!state.profile.salaryEnabled && currentMonthEntries.length === 0) {
+
+    const isMonthlyArrears = state.profile.payPeriod === 'monthly';
+    const prevYM = getPreviousYearMonth(year, month);
+    const targetYear = isMonthlyArrears ? prevYM.year : year;
+    const targetMonth = isMonthlyArrears ? prevYM.month : month;
+    const targetKey = getMonthKey(targetYear, targetMonth);
+    const targetEntries = state.workEntriesByMonth[targetKey] ?? [];
+    const targetSettlements = state.salaryPeriodsByMonth[targetKey] ?? [];
+
+    if (!state.profile.salaryEnabled && targetEntries.length === 0) {
       return collectedSideJobsTotal;
     }
-    const hasRealWallet = currentMonthSettlements.some((s) => s.invoiced);
+    const hasRealWallet = targetSettlements.some((s) => s.invoiced);
     if (hasRealWallet) {
-      const walletSalary = currentMonthSettlements.reduce(
+      const walletSalary = targetSettlements.reduce(
         (acc, s) => acc + (s.invoiced ? (s.invoicedAmount ?? 0) : 0),
         0,
       );
       return walletSalary + collectedSideJobsTotal;
     }
-    const totalHours = currentMonthEntries.reduce((acc, w) => acc + w.hours, 0);
+    const totalHours = targetEntries.reduce((acc, w) => acc + w.hours, 0);
+    const activeItems = state.incomeItems.filter((ii) =>
+      isIncomeItemActiveInMonth(ii, targetYear, targetMonth),
+    );
     return calculateFullSalarySummary(
       totalHours,
       state.profile.defaultHourlyRate,
-      state.incomeItems,
+      activeItems,
       collectedSideJobsTotal,
     ).grandTotal;
   }, [
+    year,
+    month,
+    monthKey,
     state.profile.salaryEnabled,
-    currentMonthSettlements,
-    currentMonthEntries,
+    state.profile.payPeriod,
+    state.workEntriesByMonth,
+    state.salaryPeriodsByMonth,
     state.profile.defaultHourlyRate,
     state.profile.currency,
     state.incomeItems,
@@ -396,14 +427,13 @@ export function AppShell({
       let itemsSum = 0;
       for (const item of state.incomeItems) {
         if (!isIncomeItemActiveInMonth(item, targetYear, targetMonth)) continue;
-        if (item.quincena !== periodIdx) continue;
+        if (state.profile.payPeriod !== 'monthly' && item.quincena !== periodIdx) continue;
         itemsSum += item.mode === 'fixed' ? item.value : (basePay * item.value) / 100;
       }
       return basePay + itemsSum + (settlement?.extrasAmount ?? 0);
     };
 
-    const prevYear = month === 1 ? year - 1 : year;
-    const prevMonth = month === 1 ? 12 : month - 1;
+    const { year: prevYear, month: prevMonth } = getPreviousYearMonth(year, month);
     const lastPeriodIdx =
       state.profile.payPeriod === 'monthly'
         ? 1
@@ -412,12 +442,18 @@ export function AppShell({
           : 2;
 
     const collectedSideJobsTotal = state.sideJobEntries
-      .filter((e) => e.collected && e.currency === state.profile.currency)
+      .filter(
+        (e) =>
+          e.collected &&
+          e.currency === state.profile.currency &&
+          isSideJobEntryInMonth(e.entryDate, e.collectedAt, monthKey),
+      )
       .reduce((acc, e) => acc + e.amount, 0);
 
     return {
       prevMonthQ2Income: getPeriodIncome(prevYear, prevMonth, lastPeriodIdx),
-      currentMonthQ1Income: getPeriodIncome(year, month, 1),
+      currentMonthQ1Income:
+        state.profile.payPeriod === 'monthly' ? 0 : getPeriodIncome(year, month, 1),
       currentMonthQ2Income:
         state.profile.payPeriod === 'monthly' ? 0 : getPeriodIncome(year, month, 2),
       extrasAndSharedIncome: collectedSideJobsTotal + state.sharedSpaceIncome,
@@ -425,6 +461,7 @@ export function AppShell({
   }, [
     year,
     month,
+    monthKey,
     state.salaryPeriodsByMonth,
     state.workEntriesByMonth,
     state.profile.salaryEnabled,
@@ -555,20 +592,28 @@ export function AppShell({
     if (!isDemo && supabase) {
       supabase.auth.getUser().then(({ data }) => {
         const uid = data.user?.id;
-        if (!uid) return;
+        if (!uid || !supabase) return;
+        const dbPatch: Record<string, unknown> = { id: uid };
+        if (next.fullName !== undefined) dbPatch.full_name = next.fullName;
+        if (next.currency !== undefined) dbPatch.currency = next.currency;
+        if (next.currencyFormat !== undefined) dbPatch.currency_format = next.currencyFormat;
+        if (next.defaultHourlyRate !== undefined) dbPatch.default_hourly_rate = next.defaultHourlyRate;
+        if (next.defaultStartTime !== undefined) dbPatch.default_start_time = next.defaultStartTime;
+        if (next.defaultEndTime !== undefined) dbPatch.default_end_time = next.defaultEndTime;
+        if (next.includeHolidaysInAuto !== undefined)
+          dbPatch.include_holidays_in_auto = next.includeHolidaysInAuto;
+        if (next.payPeriod !== undefined) dbPatch.pay_period = next.payPeriod;
+        if (next.salaryEnabled !== undefined) dbPatch.salary_enabled = next.salaryEnabled;
+        if (next.avatarUrl !== undefined) dbPatch.avatar_url = next.avatarUrl;
+        if (next.carryOverOverride !== undefined)
+          dbPatch.carry_over_override = next.carryOverOverride;
+
         supabase
-          ?.from('profiles')
-          .update({
-            full_name: next.fullName,
-            currency: next.currency,
-            currency_format: next.currencyFormat,
-            default_hourly_rate: next.defaultHourlyRate,
-            pay_period: next.payPeriod,
-            salary_enabled: next.salaryEnabled,
-            avatar_url: next.avatarUrl,
-          })
-          .eq('id', uid)
-          .then(() => {});
+          .from('profiles')
+          .upsert(dbPatch, { onConflict: 'id' })
+          .then(({ error }) => {
+            if (error) notifyDbError('perfil', error);
+          });
       });
     }
   };
@@ -1102,6 +1147,7 @@ export function AppShell({
   };
 
   const handleUpdateFixedValue = (planId: string, amount: number, source: 'manual' | 'indexed') => {
+    const newId = crypto.randomUUID();
     setState((prev) => {
       const filtered = prev.fixedValues.filter(
         (v) => !(v.planId === planId && v.effectiveYear === year && v.effectiveMonth === month),
@@ -1110,13 +1156,37 @@ export function AppShell({
         ...prev,
         fixedValues: [
           ...filtered,
-          { id: `fv-${Date.now()}`, planId, effectiveYear: year, effectiveMonth: month, amount, source },
+          { id: newId, planId, effectiveYear: year, effectiveMonth: month, amount, source },
         ],
       };
     });
+    if (!isDemo && supabase) {
+      supabase.auth.getUser().then(({ data }) => {
+        const uid = data.user?.id;
+        if (!uid || !supabase) return;
+        supabase
+          .from('fixed_expense_values')
+          .upsert(
+            {
+              id: newId,
+              plan_id: planId,
+              user_id: uid,
+              effective_year: year,
+              effective_month: month,
+              amount,
+              source,
+            },
+            { onConflict: 'plan_id,effective_year,effective_month' },
+          )
+          .then(({ error }) => {
+            if (error) notifyDbError('monto fijo mensual', error);
+          });
+      });
+    }
   };
 
   const handleSetFixedCardOverride = (planId: string, cardId: string | null) => {
+    const newId = crypto.randomUUID();
     setState((prev) => {
       const filtered = prev.fixedCardOverrides.filter(
         (o) => !(o.planId === planId && o.year === year && o.month === month),
@@ -1125,10 +1195,32 @@ export function AppShell({
         ...prev,
         fixedCardOverrides: [
           ...filtered,
-          { id: `fco-${Date.now()}`, planId, year, month, paymentMethodId: cardId },
+          { id: newId, planId, year, month, paymentMethodId: cardId },
         ],
       };
     });
+    if (!isDemo && supabase) {
+      supabase.auth.getUser().then(({ data }) => {
+        const uid = data.user?.id;
+        if (!uid || !supabase) return;
+        supabase
+          .from('fixed_expense_card_overrides')
+          .upsert(
+            {
+              id: newId,
+              plan_id: planId,
+              user_id: uid,
+              year,
+              month,
+              payment_method_id: cardId,
+            },
+            { onConflict: 'plan_id,year,month' },
+          )
+          .then(({ error }) => {
+            if (error) notifyDbError('tarjeta del gasto fijo', error);
+          });
+      });
+    }
   };
 
   const handleSyncIndices = async () => {
@@ -1264,6 +1356,9 @@ export function AppShell({
             </button>
             <span className="text-sm font-semibold text-white">
               {es.app.monthNames[month - 1]} {year}
+              {isInitialLoading && (
+                <span className="ml-2 text-xs font-normal text-[#94A3B8]">· Cargando...</span>
+              )}
             </span>
             <button
               type="button"
@@ -1273,6 +1368,19 @@ export function AppShell({
               <ChevronRight className="h-4 w-4" />
             </button>
           </div>
+
+          {syncError && (
+            <div className="flex items-center justify-between rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-2 text-xs text-rose-200">
+              <span>{syncError}</span>
+              <button
+                type="button"
+                onClick={() => setSyncError(null)}
+                className="ml-3 rounded px-2 py-0.5 text-rose-300 hover:bg-rose-500/20"
+              >
+                Cerrar
+              </button>
+            </div>
+          )}
 
           {activeSection === 'dashboard' && (
             <DashboardView
@@ -1314,10 +1422,17 @@ export function AppShell({
               onEnableSalary={() => handleUpdateProfile({ salaryEnabled: true })}
               onDisableSalary={() => {
                 handleUpdateProfile({ salaryEnabled: false });
-                setState((prev) => ({
-                  ...prev,
-                  workEntriesByMonth: { ...prev.workEntriesByMonth, [monthKey]: [] },
+                const prev = stateRef.current;
+                setState((cur) => ({
+                  ...cur,
+                  workEntriesByMonth: { ...cur.workEntriesByMonth, [monthKey]: [] },
                 }));
+                void persistSalaryMonthState(monthKey, {
+                  entries: [],
+                  periods: prev.salaryPeriodsByMonth[monthKey] ?? currentMonthSettlements,
+                  holidays: prev.holidaysByMonth[monthKey] ?? currentMonthHolidays,
+                  snapshot: prev.salaryHistory[monthKey] ?? null,
+                });
               }}
               onChangePayPeriod={(p: PayPeriodType) => handleUpdateProfile({ payPeriod: p })}
               onChangeHourlyRate={(rate) => handleUpdateProfile({ defaultHourlyRate: rate })}
@@ -1567,60 +1682,142 @@ export function AppShell({
                   });
                 }
               }}
-              onDeleteIncomeItem={(id) =>
-                setState((prev) => {
-                  const target = prev.incomeItems.find((i) => i.id === id);
-                  if (!target) return prev;
-                  const startedThisMonth =
-                    target.effectiveYear === year && target.effectiveMonth === month;
-                  const isClosed = Boolean(prev.salaryHistory[monthKey]);
-                  if (startedThisMonth && !isClosed) {
-                    if (!isDemo && supabase) {
-                      supabase.from('income_items').delete().eq('id', id).then(() => {});
-                    }
-                    return {
-                      ...prev,
-                      incomeItems: prev.incomeItems.filter((i) => i.id !== id),
-                    };
-                  }
+              onDeleteIncomeItem={(id) => {
+                const prev = stateRef.current;
+                const target = prev.incomeItems.find((i) => i.id === id);
+                if (!target) return;
+                const startedThisMonth =
+                  target.effectiveYear === year && target.effectiveMonth === month;
+                const isClosed = Boolean(prev.salaryHistory[monthKey]);
+                if (startedThisMonth && !isClosed) {
+                  setState((cur) => ({
+                    ...cur,
+                    incomeItems: cur.incomeItems.filter((i) => i.id !== id),
+                  }));
                   if (!isDemo && supabase) {
-                    supabase.from('income_items').update({ ended_at_key: monthKey }).eq('id', id).then(() => {});
+                    supabase
+                      .from('income_items')
+                      .delete()
+                      .eq('id', id)
+                      .then(({ error }) => {
+                        if (error) notifyDbError('eliminar ítem de ingreso', error);
+                      });
                   }
-                  return {
-                    ...prev,
-                    incomeItems: prev.incomeItems.map((i) =>
-                      i.id === id ? { ...i, endedAtKey: monthKey } : i,
-                    ),
-                  };
-                })
-              }
+                  return;
+                }
+                setState((cur) => ({
+                  ...cur,
+                  incomeItems: cur.incomeItems.map((i) =>
+                    i.id === id ? { ...i, endedAtKey: monthKey } : i,
+                  ),
+                }));
+                if (!isDemo && supabase) {
+                  supabase
+                    .from('income_items')
+                    .update({ ended_at_key: monthKey })
+                    .eq('id', id)
+                    .then(({ error }) => {
+                      if (error) notifyDbError('finalizar ítem de ingreso', error);
+                    });
+                }
+              }}
               sideJobEntries={state.sideJobEntries}
-              onAddSideJobEntry={(entry) =>
-                setState((prev) => ({
-                  ...prev,
-                  sideJobEntries: [...prev.sideJobEntries, { ...entry, id: `sje-${Date.now()}` }],
-                }))
-              }
-              onToggleSideJobCollected={(id) =>
-                setState((prev) => ({
-                  ...prev,
-                  sideJobEntries: prev.sideJobEntries.map((e) =>
+              onAddSideJobEntry={(entry) => {
+                const newId = crypto.randomUUID();
+                const entryDate = entry.entryDate || `${monthKey}-01`;
+                const newEntry = { ...entry, id: newId, entryDate };
+                setState((cur) => ({
+                  ...cur,
+                  sideJobEntries: [...cur.sideJobEntries, newEntry],
+                }));
+                if (!isDemo && supabase) {
+                  supabase.auth.getUser().then(async ({ data }) => {
+                    const uid = data.user?.id;
+                    if (!uid || !supabase) return;
+                    let sideJobId = stateRef.current.sideJobs[0]?.id ?? entry.sideJobId;
+                    if (!sideJobId) {
+                      sideJobId = crypto.randomUUID();
+                      const { error: sjErr } = await supabase.from('side_jobs').insert({
+                        id: sideJobId,
+                        user_id: uid,
+                        name: 'Trabajos aparte',
+                        client: '',
+                        rate_type: 'fixed',
+                        default_rate: 0,
+                      });
+                      if (sjErr) {
+                        notifyDbError('crear categoría trabajo aparte', sjErr);
+                        return;
+                      }
+                      setState((cur) => ({
+                        ...cur,
+                        sideJobs: [
+                          ...cur.sideJobs,
+                          {
+                            id: sideJobId!,
+                            name: 'Trabajos aparte',
+                            client: '',
+                            rateType: 'fixed',
+                            defaultRate: 0,
+                          },
+                        ],
+                      }));
+                    }
+                    const { error } = await supabase.from('side_job_entries').insert({
+                      id: newId,
+                      side_job_id: sideJobId,
+                      user_id: uid,
+                      entry_date: entryDate,
+                      hours: newEntry.hours,
+                      amount: newEntry.amount,
+                      notes: newEntry.notes,
+                      description: newEntry.description,
+                      currency: newEntry.currency,
+                      collected: newEntry.collected,
+                      collected_at: newEntry.collectedAt,
+                    });
+                    if (error) notifyDbError('guardar trabajo aparte', error);
+                  });
+                }
+              }}
+              onToggleSideJobCollected={(id) => {
+                const target = stateRef.current.sideJobEntries.find((e) => e.id === id);
+                if (!target) return;
+                const nextCollected = !target.collected;
+                const nextCollectedAt = nextCollected ? new Date().toISOString() : null;
+                setState((cur) => ({
+                  ...cur,
+                  sideJobEntries: cur.sideJobEntries.map((e) =>
                     e.id === id
-                      ? {
-                          ...e,
-                          collected: !e.collected,
-                          collectedAt: !e.collected ? new Date().toISOString() : null,
-                        }
+                      ? { ...e, collected: nextCollected, collectedAt: nextCollectedAt }
                       : e,
                   ),
-                }))
-              }
-              onDeleteSideJobEntry={(id) =>
-                setState((prev) => ({
-                  ...prev,
-                  sideJobEntries: prev.sideJobEntries.filter((e) => e.id !== id),
-                }))
-              }
+                }));
+                if (!isDemo && supabase) {
+                  supabase
+                    .from('side_job_entries')
+                    .update({ collected: nextCollected, collected_at: nextCollectedAt })
+                    .eq('id', id)
+                    .then(({ error }) => {
+                      if (error) notifyDbError('actualizar cobro trabajo aparte', error);
+                    });
+                }
+              }}
+              onDeleteSideJobEntry={(id) => {
+                setState((cur) => ({
+                  ...cur,
+                  sideJobEntries: cur.sideJobEntries.filter((e) => e.id !== id),
+                }));
+                if (!isDemo && supabase) {
+                  supabase
+                    .from('side_job_entries')
+                    .delete()
+                    .eq('id', id)
+                    .then(({ error }) => {
+                      if (error) notifyDbError('eliminar trabajo aparte', error);
+                    });
+                }
+              }}
             />
           )}
 
@@ -1685,11 +1882,12 @@ export function AppShell({
               members={state.householdMembers}
               onCreateSpace={(name) => {
                 const newId = crypto.randomUUID();
+                const creatorId = currentUserId || 'me';
                 setState((prev) => ({
                   ...prev,
                   spaces: [
                     ...prev.spaces,
-                    { id: newId, name, spaceType: 'family', ownerId: 'me', householdId: null },
+                    { id: newId, name, spaceType: 'family', ownerId: creatorId, householdId: null },
                   ],
                 }));
                 if (!isDemo && supabase) {

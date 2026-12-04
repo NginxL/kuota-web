@@ -253,15 +253,15 @@ export function AuthView({ accentId, onChangeAccent, onDemoLogin }: AuthViewProp
             </button>
           )}
 
-          {!isSupabaseConfigured && (
-            <button
-              type="button"
-              onClick={onDemoLogin}
-              className="w-full rounded-lg border border-[#2E3648] bg-[#11151D] px-4 py-2 text-xs font-medium text-[#CBD5E1] transition hover:bg-[#1E2432]"
-            >
-              Entrar en modo preview (sin Supabase)
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={onDemoLogin}
+            className="w-full rounded-lg border border-[#2E3648] bg-[#11151D] px-4 py-2 text-xs font-medium text-[#CBD5E1] transition hover:bg-[#1E2432]"
+          >
+            {isSupabaseConfigured
+              ? 'Probar modo demo (datos de ejemplo)'
+              : 'Entrar en modo preview (sin Supabase)'}
+          </button>
         </form>
 
         <p className="text-center text-xs text-[#94A3B8]">

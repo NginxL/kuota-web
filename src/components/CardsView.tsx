@@ -149,6 +149,8 @@ export function CardsView({ year, month, isDemo, accent, onCardsChanged }: Cards
         .eq('month', month),
     ]).then(([userRes, pmRes, instRes]) => {
       if (cancelled) return;
+      if (pmRes.error) console.error('[kuota] Error loading cards:', pmRes.error);
+      if (instRes.error) console.error('[kuota] Error loading card installments:', instRes.error);
       setCurrentUserId(userRes.data.user?.id ?? null);
       if (pmRes.data) {
         setMethods(
@@ -189,6 +191,11 @@ export function CardsView({ year, month, isDemo, accent, onCardsChanged }: Cards
         );
       }
       setLoading(false);
+    }).catch((err) => {
+      if (!cancelled) {
+        console.error('[kuota] Error loading CardsView:', err);
+        setLoading(false);
+      }
     });
 
     return () => {
@@ -330,6 +337,7 @@ export function CardsView({ year, month, isDemo, accent, onCardsChanged }: Cards
         .eq('id', card.id);
       if (archiveErr) {
         setFormError(archiveErr.message);
+        window.alert(`No se pudo eliminar ni archivar la tarjeta: ${archiveErr.message}`);
         return;
       }
     }
