@@ -1,5 +1,7 @@
 # Kuota Web
 
+![Kuota Banner](./docs/social-preview.jpg)
+
 [![Live App](https://img.shields.io/badge/Live-kuota.valkery.com.ar-10B981?style=flat-square)](https://kuota.valkery.com.ar)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](./LICENSE)
 [![CI/CD](https://github.com/ValeryJL/kuota-web/actions/workflows/ci-cd-web.yml/badge.svg)](https://github.com/ValeryJL/kuota-web/actions/workflows/ci-cd-web.yml)
