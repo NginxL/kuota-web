@@ -4,11 +4,21 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](./LICENSE)
 [![CI/CD](https://github.com/ValeryJL/kuota-web/actions/workflows/ci-cd-web.yml/badge.svg)](https://github.com/ValeryJL/kuota-web/actions/workflows/ci-cd-web.yml)
 
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/ValeryJL/kuota-web)
+
 Aplicación web de finanzas personales, control de cuotas, gastos fijos indexados por IPC/ICL, liquidación de sueldo (mensual, quincenal o semanal) y espacios compartidos.
 
 🌐 **App en producción:** [https://kuota.valkery.com.ar](https://kuota.valkery.com.ar)
 
-## Ecosistema Kuota
+## Arquitectura del Ecosistema
+
+```mermaid
+flowchart LR
+  Web["kuota-web (React + Vite)"] -->|HTTPS / TLS| CF["Cloudflare Workers"]
+  Web -->|Auth + PostgREST + RLS| SB["kuota-supabase (PostgreSQL + Edge Functions)"]
+  Android["kuota-android (Kotlin + Compose)"] -->|Auth + PostgREST + RLS| SB
+  Web -.->|IPC / ICL / Monotributo| AR["APIs Públicas AR"]
+```
 
 | Repositorio | Rol | Enlace |
 |---|---|---|
@@ -46,6 +56,8 @@ npm run build      # Build de producción (dist/)
 
 Cada `push` a `main` ejecuta lint, typecheck, tests, auditoría de dependencias de producción y despliega automáticamente en Cloudflare Workers (`https://kuota.valkery.com.ar`) mediante [ci-cd-web.yml](.github/workflows/ci-cd-web.yml).
 
-## Licencia
+## Contribuir y Seguridad
 
-Distribuido bajo licencia [MIT](./LICENSE).
+- Leé [CONTRIBUTING.md](./CONTRIBUTING.md) para enviar Pull Requests.
+- Reportá vulnerabilidades siguiendo [SECURITY.md](./SECURITY.md).
+- Distribuido bajo licencia [MIT](./LICENSE).
