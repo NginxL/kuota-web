@@ -121,6 +121,7 @@ export function SalaryView({
   // Modals (hidden by default)
   const [showConfigModal, setShowConfigModal] = useState(false);
   const [showHistoryModal, setShowHistoryModal] = useState(false);
+  const [invoicingPeriod, setInvoicingPeriod] = useState<number | null>(null);
 
   // Simulation local state for future months
   const [simEntries, setSimEntries] = useState<WorkEntryRecord[] | null>(null);
@@ -296,9 +297,8 @@ export function SalaryView({
     );
     if (isFutureMonth) {
       setSimEntries(nextList);
-    } else {
-      onSetMonthWorkEntries(nextList);
     }
+    onSetMonthWorkEntries(nextList);
     setSelectedDay(null);
   };
 
@@ -306,9 +306,8 @@ export function SalaryView({
     const nextList = activeEntries.filter((e) => e.day !== day);
     if (isFutureMonth) {
       setSimEntries(nextList);
-    } else {
-      onSetMonthWorkEntries(nextList);
     }
+    onSetMonthWorkEntries(nextList);
     setSelectedDay(null);
   };
 
@@ -331,9 +330,8 @@ export function SalaryView({
     });
     if (isFutureMonth) {
       setSimEntries(nextList);
-    } else {
-      onSetMonthWorkEntries(nextList);
     }
+    onSetMonthWorkEntries(nextList);
   };
 
   const handleToggleHolidayClick = (day: number) => {
@@ -345,9 +343,8 @@ export function SalaryView({
       if (!exists) {
         setSimEntries((prev) => (prev ? prev.filter((e) => e.day !== day) : prev));
       }
-    } else {
-      onToggleHoliday(day);
     }
+    onToggleHoliday(day);
   };
 
   const handleAddInlineItem = (pIdx: number, e: FormEvent) => {
@@ -815,8 +812,17 @@ export function SalaryView({
               {!isFutureMonth && (
                 <button
                   type="button"
-                  onClick={() => onInvoicePeriod(row.pIdx, row.totalToInvoice)}
-                  className={`w-full flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-semibold transition ${
+                  disabled={invoicingPeriod === row.pIdx}
+                  onClick={async () => {
+                    if (invoicingPeriod !== null) return;
+                    setInvoicingPeriod(row.pIdx);
+                    try {
+                      await onInvoicePeriod(row.pIdx, row.totalToInvoice);
+                    } finally {
+                      setInvoicingPeriod(null);
+                    }
+                  }}
+                  className={`w-full flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-semibold transition disabled:opacity-60 ${
                     row.settlement.invoiced
                       ? 'border border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
                       : 'text-white'
@@ -824,9 +830,11 @@ export function SalaryView({
                   style={!row.settlement.invoiced ? { backgroundColor: accent.hex } : undefined}
                 >
                   <CheckCircle2 className="h-3.5 w-3.5" />
-                  {row.settlement.invoiced
-                    ? `Facturado (${fmt(row.settlement.invoicedAmount ?? row.totalToInvoice)})`
-                    : `Facturar ${fmt(row.totalToInvoice)}`}
+                  {invoicingPeriod === row.pIdx
+                    ? 'Guardando...'
+                    : row.settlement.invoiced
+                      ? `Facturado (${fmt(row.settlement.invoicedAmount ?? row.totalToInvoice)})`
+                      : `Facturar ${fmt(row.totalToInvoice)}`}
                 </button>
               )}
             </div>

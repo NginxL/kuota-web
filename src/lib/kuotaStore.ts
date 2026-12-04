@@ -666,8 +666,8 @@ export async function saveSalaryMonthStateToSupabase(
     snapshot?: SalaryMonthSnapshot | null;
   },
 ): Promise<void> {
-  if (!supabase) return;
-  await supabase.from('salary_month_states').upsert(
+  if (!supabase || !userId || userId === 'me') return;
+  const { error } = await supabase.from('salary_month_states').upsert(
     {
       user_id: userId,
       month_key: monthKey,
@@ -679,4 +679,8 @@ export async function saveSalaryMonthStateToSupabase(
     },
     { onConflict: 'user_id,month_key' },
   );
+  if (error) {
+    console.error('[kuota] Error saving salary_month_states:', monthKey, error);
+    throw error;
+  }
 }
