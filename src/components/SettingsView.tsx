@@ -49,10 +49,57 @@ export function SettingsView({
   const handleImportFile = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (file.size > 2 * 1024 * 1024) {
+      setImportMsg('El archivo supera el tamaño máximo permitido (2 MB).');
+      e.target.value = '';
+      return;
+    }
     try {
       const text = await file.text();
-      const parsed = JSON.parse(text) as Partial<KuotaState>;
-      onImportJson(parsed);
+      const raw = JSON.parse(text) as unknown;
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+        throw new Error('invalid');
+      }
+      const obj = raw as Record<string, unknown>;
+      const allowedArrayKeys = [
+        'spaces',
+        'cards',
+        'paymentDates',
+        'plans',
+        'installments',
+        'fixedValues',
+        'fixedCardOverrides',
+        'incomeItems',
+        'sideJobs',
+        'sideJobEntries',
+      ] as const;
+      const allowedRecordKeys = [
+        'workEntriesByMonth',
+        'holidaysByMonth',
+        'salaryPeriodsByMonth',
+        'salaryHistory',
+      ] as const;
+      const sanitized: Partial<KuotaState> = {};
+      for (const k of allowedArrayKeys) {
+        if (k in obj) {
+          if (!Array.isArray(obj[k])) throw new Error('invalid');
+          (sanitized as Record<string, unknown>)[k] = obj[k];
+        }
+      }
+      for (const k of allowedRecordKeys) {
+        if (k in obj) {
+          if (!obj[k] || typeof obj[k] !== 'object' || Array.isArray(obj[k])) throw new Error('invalid');
+          (sanitized as Record<string, unknown>)[k] = obj[k];
+        }
+      }
+      if ('profile' in obj && obj.profile && typeof obj.profile === 'object' && !Array.isArray(obj.profile)) {
+        const p = obj.profile as Record<string, unknown>;
+        if (typeof p.avatarUrl === 'string' && p.avatarUrl && !p.avatarUrl.startsWith('https://')) {
+          p.avatarUrl = null;
+        }
+        sanitized.profile = p as unknown as KuotaState['profile'];
+      }
+      onImportJson(sanitized);
       setImportMsg('Datos importados correctamente.');
     } catch {
       setImportMsg('El archivo JSON no tiene un formato válido.');
@@ -77,6 +124,16 @@ export function SettingsView({
     if (error) {
       setDeleteMsg(error.message);
     } else {
+      try {
+        for (let i = localStorage.length - 1; i >= 0; i--) {
+          const k = localStorage.key(i);
+          if (k && k.startsWith('kuota_salary_cache_')) {
+            localStorage.removeItem(k);
+          }
+        }
+      } catch {
+        // ignore storage errors
+      }
       await supabase.auth.signOut();
     }
   };

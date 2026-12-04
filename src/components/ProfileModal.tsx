@@ -89,11 +89,22 @@ export function ProfileModal({
       return;
     }
 
+    const ALLOWED_MIME = new Set(['image/png', 'image/jpeg', 'image/webp']);
+    const MAX_AVATAR_BYTES = 2 * 1024 * 1024;
+    if (!ALLOWED_MIME.has(file.type)) {
+      setStatusMsg('Formato no permitido. Usá PNG, JPG o WEBP.');
+      return;
+    }
+    if (file.size > MAX_AVATAR_BYTES) {
+      setStatusMsg('La imagen supera el máximo permitido (2 MB).');
+      return;
+    }
+
     const { data: userData } = await supabase.auth.getUser();
     const uid = userData.user?.id;
     if (!uid) return;
 
-    const ext = file.name.split('.').pop() || 'png';
+    const ext = file.type === 'image/png' ? 'png' : file.type === 'image/webp' ? 'webp' : 'jpg';
     const path = `${uid}/avatar.${ext}`;
     const { error: uploadErr } = await supabase.storage.from('avatars').upload(path, file, { upsert: true });
     if (uploadErr) {

@@ -31,6 +31,7 @@ export function AuthView({ accentId, onChangeAccent, onDemoLogin }: AuthViewProp
   const [password, setPassword] = useState('');
   const [fullName, setFullName] = useState('');
   const [privacyAccepted, setPrivacyAccepted] = useState(false);
+  const [showPrivacyModal, setShowPrivacyModal] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
@@ -65,6 +66,8 @@ export function AuthView({ accentId, onChangeAccent, onDemoLogin }: AuthViewProp
             data: {
               full_name: fullName.trim(),
               privacy_accepted: true,
+              privacy_accepted_at: new Date().toISOString(),
+              privacy_policy_version: '2026-12',
             },
           },
         });
@@ -197,7 +200,19 @@ export function AuthView({ accentId, onChangeAccent, onDemoLogin }: AuthViewProp
                 style={{ accentColor: accent.hex }}
               />
               <span>
-                Acepto el tratamiento de mis datos personales bajo estándares ISO 27701 (podés exportarlos o borrarlos cuando quieras).
+                Acepto la{' '}
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    setShowPrivacyModal(true);
+                  }}
+                  style={{ color: accent.hex }}
+                  className="underline underline-offset-2 hover:opacity-80"
+                >
+                  Política de Privacidad (Ley 25.326 / IRAM-ISO/IEC 27701)
+                </button>{' '}
+                y el tratamiento de mis datos personales.
               </span>
             </label>
           )}
@@ -282,6 +297,47 @@ export function AuthView({ accentId, onChangeAccent, onDemoLogin }: AuthViewProp
           </button>
         </p>
       </div>
+
+      {showPrivacyModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+          <div className="w-full max-w-lg rounded-2xl border border-[#262C3B] bg-[#161B26] p-6 space-y-4 text-xs text-[#CBD5E1] shadow-2xl">
+            <h2 className="text-base font-semibold text-white">
+              Política de Privacidad y Protección de Datos (Ley 25.326 · IRAM-ISO/IEC 27701)
+            </h2>
+            <div className="space-y-2 max-h-72 overflow-y-auto pr-1 leading-relaxed text-[#94A3B8]">
+              <p>
+                <strong className="text-white">Responsable y finalidad:</strong> Kuota almacena tu correo, nombre, tarjetas, cuotas, gastos fijos y registros laborales únicamente para brindarte el servicio de gestión financiera personal y espacios compartidos que vos autorices.
+              </p>
+              <p>
+                <strong className="text-white">Infraestructura y transferencias:</strong> Los datos se alojan cifrados en tránsito (TLS) y en reposo en Supabase (PostgreSQL con Row Level Security) y el frontend se distribuye vía Cloudflare Workers.
+              </p>
+              <p>
+                <strong className="text-white">Conservación y derechos ARCO:</strong> Podés acceder, exportar en formato JSON (portabilidad) o eliminar permanentemente tu cuenta y todos tus datos en cualquier momento desde Configuración.
+              </p>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setShowPrivacyModal(false)}
+                className="rounded-lg border border-white/10 px-3 py-1.5 text-xs text-[#94A3B8] hover:text-white"
+              >
+                Cerrar
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPrivacyAccepted(true);
+                  setShowPrivacyModal(false);
+                }}
+                style={{ backgroundColor: accent.hex }}
+                className="rounded-lg px-3 py-1.5 text-xs font-semibold text-[#0B1215]"
+              >
+                Aceptar política
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -17,6 +17,10 @@ export default function App() {
   const [setupPassword, setSetupPassword] = useState('');
   const [setupError, setSetupError] = useState<string | null>(null);
   const [setupSaving, setSetupSaving] = useState(false);
+  const [mfaFactorId, setMfaFactorId] = useState<string | null>(null);
+  const [mfaCode, setMfaCode] = useState('');
+  const [mfaError, setMfaError] = useState<string | null>(null);
+  const [mfaVerifying, setMfaVerifying] = useState(false);
   const [accentId, setAccentId] = useState<AccentId>(() => loadSavedAccent());
 
   const handleChangeAccent = (id: AccentId) => {
@@ -72,6 +76,29 @@ export default function App() {
 
     return () => subscription.unsubscribe();
   }, []);
+
+  useEffect(() => {
+    if (!supabase || !session || needsPasswordSetup) {
+      setMfaFactorId(null);
+      return;
+    }
+    let cancelled = false;
+    supabase.auth.mfa.getAuthenticatorAssuranceLevel().then(async ({ data }) => {
+      if (cancelled) return;
+      if (data?.currentLevel === 'aal1' && data?.nextLevel === 'aal2') {
+        const { data: factors } = await supabase!.auth.mfa.listFactors();
+        const totp = factors?.totp?.find((f) => f.status === 'verified');
+        if (!cancelled && totp) {
+          setMfaFactorId(totp.id);
+        }
+      } else {
+        setMfaFactorId(null);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [session, needsPasswordSetup]);
 
   if (loading) {
     return (
@@ -174,6 +201,69 @@ export default function App() {
     setDemoMode(false);
     window.history.pushState({}, '', '/signin');
   };
+
+  if (session && mfaFactorId && supabase) {
+    const accent = ACCENT_THEMES[accentId];
+    const handleVerifyMfa = async (e: FormEvent) => {
+      e.preventDefault();
+      if (!supabase) return;
+      setMfaError(null);
+      setMfaVerifying(true);
+      try {
+        const { error: mfaErr } = await supabase.auth.mfa.challengeAndVerify({
+          factorId: mfaFactorId,
+          code: mfaCode.trim(),
+        });
+        if (mfaErr) throw mfaErr;
+        setMfaFactorId(null);
+        setMfaCode('');
+      } catch (err) {
+        setMfaError(err instanceof Error ? err.message : 'Código 2FA inválido.');
+      } finally {
+        setMfaVerifying(false);
+      }
+    };
+
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#0F1218] p-4">
+        <form
+          onSubmit={handleVerifyMfa}
+          className="w-full max-w-md space-y-4 rounded-2xl border border-[#262C3B] bg-[#161B26] p-6 shadow-2xl"
+        >
+          <h1 className="text-lg font-semibold text-white">Verificación en dos pasos (2FA)</h1>
+          <p className="text-xs text-[#94A3B8]">
+            Ingresá el código de 6 dígitos de tu aplicación autenticadora para continuar.
+          </p>
+          <input
+            type="text"
+            inputMode="numeric"
+            required
+            maxLength={6}
+            value={mfaCode}
+            onChange={(e) => setMfaCode(e.target.value.replace(/\D/g, ''))}
+            placeholder="000000"
+            className="w-full rounded-lg border border-[#2E3648] bg-[#11151D] px-3 py-2 text-center font-mono text-base tracking-widest text-white"
+          />
+          {mfaError && <p className="text-xs text-rose-400">{mfaError}</p>}
+          <button
+            type="submit"
+            disabled={mfaVerifying || mfaCode.length !== 6}
+            style={{ backgroundColor: accent.hex }}
+            className="w-full rounded-lg py-2.5 text-sm font-semibold text-[#0B1215] disabled:opacity-50"
+          >
+            {mfaVerifying ? 'Verificando...' : 'Verificar y entrar'}
+          </button>
+          <button
+            type="button"
+            onClick={handleSignOut}
+            className="w-full text-center text-xs text-[#94A3B8] hover:text-white"
+          >
+            Cerrar sesión
+          </button>
+        </form>
+      </div>
+    );
+  }
 
   return (
     <AppShell
