@@ -391,6 +391,7 @@ export function AppShell({
   const monthlyIncome = ownMonthlyIncome + state.sharedSpaceIncome;
 
   const {
+    ownPrevMonthQ2Income,
     ownCurrentMonthQ1Income,
     ownCurrentMonthQ2Income,
     ownCollectedSideJobsTotal,
@@ -460,6 +461,7 @@ export function AppShell({
     const ownQ2 = state.profile.payPeriod === 'monthly' ? 0 : getPeriodIncome(year, month, 2);
 
     return {
+      ownPrevMonthQ2Income: ownPrevQ2,
       ownCurrentMonthQ1Income: ownQ1,
       ownCurrentMonthQ2Income: ownQ2,
       ownCollectedSideJobsTotal: collectedSideJobsTotal,
@@ -1467,6 +1469,14 @@ export function AppShell({
               fixedNoCardPaid={fixedNoCardPaid}
               noCardItems={noCardItems}
               paymentDates={state.paymentDates}
+              ownSalaryBreakdown={{
+                name: state.profile.fullName || 'Tu sueldo',
+                prevMonthQ2: ownPrevMonthQ2Income,
+                currentMonthQ1: ownCurrentMonthQ1Income,
+                currentMonthQ2: ownCurrentMonthQ2Income,
+                extras: ownCollectedSideJobsTotal,
+              }}
+              sharedSalaryBreakdown={state.sharedSalaryBreakdown}
             />
           )}
 
@@ -2087,6 +2097,8 @@ export function AppShell({
               installments={state.installments}
               fixedValues={state.fixedValues}
               indexRates={state.indexRates}
+              sharedMonthlyIncomeByMonth={state.sharedMonthlyIncomeByMonth}
+              sharedBaselineIncome={state.sharedSpaceIncome}
             />
           )}
 
