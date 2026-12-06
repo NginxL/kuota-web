@@ -27,6 +27,8 @@ export interface CardRecord {
 
 export interface PaymentDateConfig {
   id: string;
+  userId?: string;
+  isOwn?: boolean;
   dayOfMonth: number;
   label: string;
   cardIds: string[];
@@ -220,6 +222,10 @@ export interface UserProfileSettings {
 export interface KuotaState {
   profile: UserProfileSettings;
   sharedSpaceIncome: number;
+  sharedPrevMonthQ2Income: number;
+  sharedCurrentMonthQ1Income: number;
+  sharedCurrentMonthQ2Income: number;
+  sharedExtrasIncome: number;
   spaces: PaymentSpaceRecord[];
   cards: CardRecord[];
   paymentDates: PaymentDateConfig[];
@@ -276,6 +282,10 @@ export function createEmptyState(year: number, month: number): KuotaState {
       carryOverOverride: null,
     },
     sharedSpaceIncome: 0,
+    sharedPrevMonthQ2Income: 0,
+    sharedCurrentMonthQ1Income: 0,
+    sharedCurrentMonthQ2Income: 0,
+    sharedExtrasIncome: 0,
     spaces: [],
     cards: [],
     paymentDates: [],
@@ -491,6 +501,9 @@ export async function loadKuotaFromSupabase(
 ): Promise<Partial<KuotaState>> {
   if (!supabase) return {};
 
+  const prevMonth = month === 1 ? 12 : month - 1;
+  const prevYear = month === 1 ? year - 1 : year;
+
   const [
     profileRes,
     spacesRes,
@@ -506,6 +519,7 @@ export async function loadKuotaFromSupabase(
     sideJobEntriesRes,
     spaceInvitesRes,
     sharedBalancesRes,
+    sharedPrevBalancesRes,
     auditRes,
     salaryMonthStatesRes,
   ] = await Promise.all([
@@ -524,9 +538,15 @@ export async function loadKuotaFromSupabase(
     supabase.from('space_invites').select('*'),
     supabase
       .from('monthly_balances')
-      .select('user_id, expected_salary, actual_salary_override, space_id')
+      .select('user_id, expected_salary, actual_salary_override, q1_income, q2_income, extras_income, space_id')
       .eq('year', year)
       .eq('month', month)
+      .neq('user_id', userId),
+    supabase
+      .from('monthly_balances')
+      .select('user_id, expected_salary, actual_salary_override, q1_income, q2_income, space_id')
+      .eq('year', prevYear)
+      .eq('month', prevMonth)
       .neq('user_id', userId),
     supabase.from('audit_logs').select('*').order('created_at', { ascending: false }).limit(20),
     supabase.from('salary_month_states').select('*').eq('user_id', userId),
@@ -547,6 +567,7 @@ export async function loadKuotaFromSupabase(
     sideJobEntriesRes,
     spaceInvitesRes,
     sharedBalancesRes,
+    sharedPrevBalancesRes,
     auditRes,
     salaryMonthStatesRes,
   ]
@@ -610,6 +631,8 @@ export async function loadKuotaFromSupabase(
     const links = payDateCardsRes.data ?? [];
     partial.paymentDates = payDatesRes.data.map((pd) => ({
       id: pd.id,
+      userId: pd.user_id,
+      isOwn: pd.user_id === userId,
       dayOfMonth: pd.day_of_month,
       label: pd.label || `Cobro ${pd.day_of_month}`,
       cardIds: links.filter((l) => l.payment_date_id === pd.id).map((l) => l.payment_method_id),
@@ -731,10 +754,30 @@ export async function loadKuotaFromSupabase(
   }
 
   if (sharedBalancesRes.data) {
-    partial.sharedSpaceIncome = sharedBalancesRes.data.reduce(
-      (acc, row) => acc + Number(row.actual_salary_override ?? row.expected_salary ?? 0),
-      0,
-    );
+    let q1Sum = 0;
+    let q2Sum = 0;
+    let extrasSum = 0;
+    for (const row of sharedBalancesRes.data) {
+      const q1 = Number(row.q1_income ?? 0);
+      const q2 = Number(row.q2_income ?? 0);
+      const extras = Number(row.extras_income ?? 0);
+      const fallback = Number(row.actual_salary_override ?? row.expected_salary ?? 0);
+      q1Sum += q1;
+      q2Sum += q2;
+      extrasSum += q1 === 0 && q2 === 0 ? extras + fallback : extras;
+    }
+    partial.sharedCurrentMonthQ1Income = q1Sum;
+    partial.sharedCurrentMonthQ2Income = q2Sum;
+    partial.sharedExtrasIncome = extrasSum;
+    partial.sharedSpaceIncome = q1Sum + q2Sum + extrasSum;
+  }
+
+  if (sharedPrevBalancesRes.data) {
+    partial.sharedPrevMonthQ2Income = sharedPrevBalancesRes.data.reduce((acc, row) => {
+      const q2 = Number(row.q2_income ?? 0);
+      const fallback = Number(row.actual_salary_override ?? row.expected_salary ?? 0);
+      return acc + (q2 > 0 ? q2 : fallback);
+    }, 0);
   }
 
   if (auditRes.data) {

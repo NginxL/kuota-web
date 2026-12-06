@@ -353,7 +353,7 @@ export function AppShell({
     const targetEntries = state.workEntriesByMonth[targetKey] ?? [];
     const targetSettlements = state.salaryPeriodsByMonth[targetKey] ?? [];
 
-    if (!state.profile.salaryEnabled && targetEntries.length === 0) {
+    if (!state.profile.salaryEnabled) {
       return collectedSideJobsTotal;
     }
     const hasRealWallet = targetSettlements.some((s) => s.invoiced);
@@ -391,12 +391,16 @@ export function AppShell({
   const monthlyIncome = ownMonthlyIncome + state.sharedSpaceIncome;
 
   const {
+    ownCurrentMonthQ1Income,
+    ownCurrentMonthQ2Income,
+    ownCollectedSideJobsTotal,
     prevMonthQ2Income,
     currentMonthQ1Income,
     currentMonthQ2Income,
     extrasAndSharedIncome,
   } = useMemo(() => {
     const getPeriodIncome = (targetYear: number, targetMonth: number, periodIdx: number): number => {
+      if (!state.profile.salaryEnabled) return 0;
       const key = getMonthKey(targetYear, targetMonth);
       const settlements = state.salaryPeriodsByMonth[key] ?? [];
       const settlement = settlements.find((s) => s.periodIndex === periodIdx);
@@ -407,7 +411,6 @@ export function AppShell({
         );
       }
       const entries = state.workEntriesByMonth[key] ?? [];
-      if (!state.profile.salaryEnabled && entries.length === 0) return 0;
 
       const dailyHours =
         calculateHoursFromTimes(state.profile.defaultStartTime, state.profile.defaultEndTime) || 10;
@@ -452,13 +455,18 @@ export function AppShell({
       )
       .reduce((acc, e) => acc + e.amount, 0);
 
+    const ownPrevQ2 = getPeriodIncome(prevYear, prevMonth, lastPeriodIdx);
+    const ownQ1 = state.profile.payPeriod === 'monthly' ? 0 : getPeriodIncome(year, month, 1);
+    const ownQ2 = state.profile.payPeriod === 'monthly' ? 0 : getPeriodIncome(year, month, 2);
+
     return {
-      prevMonthQ2Income: getPeriodIncome(prevYear, prevMonth, lastPeriodIdx),
-      currentMonthQ1Income:
-        state.profile.payPeriod === 'monthly' ? 0 : getPeriodIncome(year, month, 1),
-      currentMonthQ2Income:
-        state.profile.payPeriod === 'monthly' ? 0 : getPeriodIncome(year, month, 2),
-      extrasAndSharedIncome: collectedSideJobsTotal + state.sharedSpaceIncome,
+      ownCurrentMonthQ1Income: ownQ1,
+      ownCurrentMonthQ2Income: ownQ2,
+      ownCollectedSideJobsTotal: collectedSideJobsTotal,
+      prevMonthQ2Income: ownPrevQ2 + state.sharedPrevMonthQ2Income,
+      currentMonthQ1Income: ownQ1 + state.sharedCurrentMonthQ1Income,
+      currentMonthQ2Income: ownQ2 + state.sharedCurrentMonthQ2Income,
+      extrasAndSharedIncome: collectedSideJobsTotal + state.sharedExtrasIncome,
     };
   }, [
     year,
@@ -476,17 +484,30 @@ export function AppShell({
     state.holidaysByMonth,
     state.incomeItems,
     state.sideJobEntries,
-    state.sharedSpaceIncome,
+    state.sharedPrevMonthQ2Income,
+    state.sharedCurrentMonthQ1Income,
+    state.sharedCurrentMonthQ2Income,
+    state.sharedExtrasIncome,
   ]);
 
   // Sync own monthly income to monthly_balances so shared space partners can see it
   useEffect(() => {
-    if (isDemo || !supabase || ownMonthlyIncome <= 0) return;
+    if (isDemo || !supabase) return;
     const sharedSpace = state.spaces.find((s) => s.spaceType !== 'personal');
     if (!sharedSpace) return;
     supabase.auth.getUser().then(({ data }) => {
       const uid = data.user?.id;
       if (!uid || !supabase) return;
+      if (!state.profile.salaryEnabled || ownMonthlyIncome <= 0) {
+        supabase
+          .from('monthly_balances')
+          .delete()
+          .eq('user_id', uid)
+          .eq('year', year)
+          .eq('month', month)
+          .then(() => {});
+        return;
+      }
       supabase
         .from('monthly_balances')
         .upsert(
@@ -495,13 +516,26 @@ export function AppShell({
             year,
             month,
             expected_salary: ownMonthlyIncome,
+            q1_income: ownCurrentMonthQ1Income,
+            q2_income: ownCurrentMonthQ2Income,
+            extras_income: ownCollectedSideJobsTotal,
             space_id: sharedSpace.id,
           },
           { onConflict: 'user_id,year,month' },
         )
         .then(() => {});
     });
-  }, [isDemo, ownMonthlyIncome, state.spaces, year, month]);
+  }, [
+    isDemo,
+    ownMonthlyIncome,
+    ownCurrentMonthQ1Income,
+    ownCurrentMonthQ2Income,
+    ownCollectedSideJobsTotal,
+    state.profile.salaryEnabled,
+    state.spaces,
+    year,
+    month,
+  ]);
 
   // Compute card totals for DashboardView
   const { cardTotals, fixedNoCardTotal, fixedNoCardPaid, noCardItems } = useMemo(() => {
@@ -1860,7 +1894,7 @@ export function AppShell({
               currencyFormat={state.profile.currencyFormat}
               spaces={state.spaces}
               cards={state.cards}
-              paymentDates={state.paymentDates}
+              paymentDates={state.paymentDates.filter((pd) => pd.isOwn !== false)}
               plans={state.plans}
               installments={state.installments}
               fixedValues={state.fixedValues}
@@ -2067,7 +2101,7 @@ export function AppShell({
               profile={state.profile}
               onUpdateProfile={handleUpdateProfile}
               cards={state.cards}
-              paymentDates={state.paymentDates}
+              paymentDates={state.paymentDates.filter((pd) => pd.isOwn !== false)}
               onAddPayDate={(day) => {
                 const newId = crypto.randomUUID();
                 const label = `Cobro ${day}`;
