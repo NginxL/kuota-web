@@ -10,6 +10,7 @@ import {
   getWorkingDaysInMonth,
   isPayDateBetweenClosingAndDue,
   isSideJobEntryInMonth,
+  resolveBillingStartMonth,
   resolveCardDatesForMonth,
   resolveFixedAmountForMonth,
   resolveFixedExpenseValue,
@@ -288,5 +289,41 @@ describe('getPreviousYearMonth & isSideJobEntryInMonth', () => {
     expect(isSideJobEntryInMonth('2026-12-05', null, '2026-12')).toBe(true);
     expect(isSideJobEntryInMonth('2026-11-28', '2026-12-02T10:00:00Z', '2026-12')).toBe(true);
     expect(isSideJobEntryInMonth('2026-11-28', null, '2026-12')).toBe(false);
+  });
+
+  it('assigns card purchases after closing date to the next billing month', () => {
+    const mpCard = {
+      dueDay: 17,
+      closingDay: 8,
+      closingRuleType: 'fixed_day' as const,
+      closingOrdinal: null,
+      closingWeekday: null,
+      dueOffsetDays: null,
+    };
+    expect(resolveBillingStartMonth(mpCard, '2026-12-04', 2026, 12)).toEqual({
+      year: 2026,
+      month: 12,
+    });
+    expect(resolveBillingStartMonth(mpCard, '2026-12-15', 2026, 12)).toEqual({
+      year: 2027,
+      month: 1,
+    });
+
+    const wrapCard = {
+      dueDay: 10,
+      closingDay: 28,
+      closingRuleType: 'fixed_day' as const,
+      closingOrdinal: null,
+      closingWeekday: null,
+      dueOffsetDays: null,
+    };
+    expect(resolveBillingStartMonth(wrapCard, '2026-11-27', 2026, 12)).toEqual({
+      year: 2026,
+      month: 12,
+    });
+    expect(resolveBillingStartMonth(wrapCard, '2026-11-29', 2026, 12)).toEqual({
+      year: 2027,
+      month: 1,
+    });
   });
 });

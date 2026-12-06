@@ -21,6 +21,7 @@ import {
   getPreviousYearMonth,
   getWorkingDaysInMonth,
   isSideJobEntryInMonth,
+  resolveBillingStartMonth,
   resolveFixedAmountForMonth,
   type PayPeriodType,
 } from '../lib/calculations';
@@ -118,6 +119,7 @@ export function AppShell({
   const [reloadTick, setReloadTick] = useState(0);
   const [currentUserId, setCurrentUserId] = useState<string>(isDemo ? 'me' : '');
   const [syncError, setSyncError] = useState<string | null>(null);
+  const [syncNotice, setSyncNotice] = useState<string | null>(null);
   const [isInitialLoading, setIsInitialLoading] = useState<boolean>(!isDemo && Boolean(supabase));
   const pendingSalarySavesRef = useRef<Record<string, number>>({});
   const invoicingLockRef = useRef<Record<string, boolean>>({});
@@ -797,6 +799,13 @@ export function AppShell({
     indexPeriodMonths: number | null;
   }) => {
     const planId = crypto.randomUUID();
+    const targetCard = input.paymentMethodId
+      ? state.cards.find((c) => c.id === input.paymentMethodId) ?? null
+      : null;
+    const billing = resolveBillingStartMonth(targetCard, input.purchaseDate, year, month);
+    const startYear = billing.year;
+    const startMonth = billing.month;
+
     const newPlan = {
       id: planId,
       paymentMethodId: input.paymentMethodId,
@@ -808,8 +817,8 @@ export function AppShell({
       kind: input.kind,
       installmentAmount: input.amount,
       totalInstallments: input.totalInstallments,
-      startYear: year,
-      startMonth: month,
+      startYear,
+      startMonth,
       startInstallment: input.startInstallment,
       indexType: input.indexType,
       indexPeriodMonths: input.indexPeriodMonths,
@@ -818,8 +827,8 @@ export function AppShell({
       id: crypto.randomUUID(),
       planId,
       paymentMethodId: input.paymentMethodId,
-      year,
-      month,
+      year: startYear,
+      month: startMonth,
       installmentNumber: input.startInstallment,
       amount: input.amount,
       isPaid: false,
@@ -835,14 +844,19 @@ export function AppShell({
               {
                 id: crypto.randomUUID(),
                 planId,
-                effectiveYear: year,
-                effectiveMonth: month,
+                effectiveYear: startYear,
+                effectiveMonth: startMonth,
                 amount: input.amount,
                 source: 'manual',
               },
             ]
           : prev.fixedValues,
     }));
+    if (startYear !== year || startMonth !== month) {
+      setSyncNotice(
+        `"${input.description}" fue posterior al cierre y se asignó automáticamente a ${es.app.monthNames[startMonth - 1]} ${startYear}.`,
+      );
+    }
     if (!isDemo && supabase) {
       supabase.auth.getUser().then(async ({ data }) => {
         const uid = data.user?.id;
@@ -859,23 +873,26 @@ export function AppShell({
           kind: input.kind,
           installment_amount: input.amount,
           total_installments: input.totalInstallments,
-          start_year: year,
-          start_month: month,
+          start_year: startYear,
+          start_month: startMonth,
           start_installment: input.startInstallment,
           is_recurring_fixed: input.kind === 'fixed',
           index_type: input.indexType,
           index_period_months: input.indexPeriodMonths,
         });
-        if (!error) {
+        if (error) {
+          notifyDbError('crear gasto', error);
+        } else {
           if (input.kind === 'fixed') {
-            await supabase.from('fixed_expense_values').insert({
+            const { error: fvErr } = await supabase.from('fixed_expense_values').insert({
               plan_id: planId,
               user_id: uid,
-              effective_year: year,
-              effective_month: month,
+              effective_year: startYear,
+              effective_month: startMonth,
               amount: input.amount,
               source: 'manual',
             });
+            if (fvErr) notifyDbError('monto fijo inicial', fvErr);
           }
           setReloadTick((t) => t + 1);
         }
@@ -1378,6 +1395,19 @@ export function AppShell({
                 className="ml-3 rounded px-2 py-0.5 text-rose-300 hover:bg-rose-500/20"
               >
                 Cerrar
+              </button>
+            </div>
+          )}
+
+          {syncNotice && (
+            <div className="flex items-center justify-between rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-2 text-xs text-emerald-200">
+              <span>{syncNotice}</span>
+              <button
+                type="button"
+                onClick={() => setSyncNotice(null)}
+                className="ml-3 rounded px-2 py-0.5 text-emerald-300 hover:bg-emerald-500/20"
+              >
+                OK
               </button>
             </div>
           )}
