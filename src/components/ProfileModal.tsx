@@ -1,5 +1,5 @@
-import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
-import { KeyRound, ShieldCheck, Upload, X } from 'lucide-react';
+import { useCallback, useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
+import { KeyRound, ShieldCheck, Trash2, Upload, X } from 'lucide-react';
 import { es } from '../i18n/es';
 import { supabase } from '../lib/supabase';
 import type { AccentTheme } from '../lib/theme';
@@ -30,12 +30,33 @@ export function ProfileModal({
   const [passwordInput, setPasswordInput] = useState('');
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
-  // TOTP MFA state
+  // TOTP MFA & Passkeys state
   const [totpQr, setTotpQr] = useState<string | null>(null);
   const [totpSecret, setTotpSecret] = useState<string | null>(null);
   const [totpFactorId, setTotpFactorId] = useState<string | null>(null);
   const [totpCode, setTotpCode] = useState('');
   const [mfaVerified, setMfaVerified] = useState(false);
+  const [totpFactors, setTotpFactors] = useState<
+    { id: string; friendly_name?: string; status: string; created_at: string }[]
+  >([]);
+  const [passkeys, setPasskeys] = useState<
+    { id: string; friendly_name?: string; created_at: string; last_used_at?: string }[]
+  >([]);
+
+  const refreshSecurityFactors = useCallback(async () => {
+    if (isDemo || !supabase) return;
+    const { data: factorsData } = await supabase.auth.mfa.listFactors();
+    const list = factorsData?.totp ?? [];
+    setTotpFactors(list);
+    setMfaVerified(list.some((f) => f.status === 'verified'));
+
+    try {
+      const { data: pkData } = await supabase.auth.passkey.list();
+      setPasskeys(pkData ?? []);
+    } catch {
+      setPasskeys([]);
+    }
+  }, [isDemo]);
 
   useEffect(() => {
     setNameInput(fullName);
@@ -44,12 +65,8 @@ export function ProfileModal({
 
   useEffect(() => {
     if (!isOpen || isDemo || !supabase) return;
-    supabase.auth.mfa.listFactors().then(({ data }) => {
-      if (data?.totp && data.totp.some((f) => f.status === 'verified')) {
-        setMfaVerified(true);
-      }
-    });
-  }, [isOpen, isDemo]);
+    void refreshSecurityFactors();
+  }, [isOpen, isDemo, refreshSecurityFactors]);
 
   if (!isOpen) return null;
 
@@ -153,7 +170,19 @@ export function ProfileModal({
       setTotpSecret(null);
       setTotpCode('');
       setStatusMsg(es.profile.mfaEnabled);
+      await refreshSecurityFactors();
     }
+  };
+
+  const handleDeleteTotp = async (factorId: string) => {
+    if (isDemo || !supabase) return;
+    const { error } = await supabase.auth.mfa.unenroll({ factorId });
+    if (error) {
+      setStatusMsg(error.message);
+      return;
+    }
+    setStatusMsg('Factor TOTP eliminado.');
+    await refreshSecurityFactors();
   };
 
   const handleRegisterPasskey = async () => {
@@ -172,9 +201,21 @@ export function ProfileModal({
         return;
       }
       setStatusMsg('Passkey registrada correctamente.');
+      await refreshSecurityFactors();
     } catch (err) {
       setStatusMsg(err instanceof Error ? err.message : es.profile.passkeysHint);
     }
+  };
+
+  const handleDeletePasskey = async (passkeyId: string) => {
+    if (isDemo || !supabase) return;
+    const { error } = await supabase.auth.passkey.delete({ passkeyId });
+    if (error) {
+      setStatusMsg(error.message);
+      return;
+    }
+    setStatusMsg('Passkey eliminada.');
+    await refreshSecurityFactors();
   };
 
   return (
@@ -325,6 +366,62 @@ export function ProfileModal({
               {es.profile.registerPasskeyBtn}
             </button>
           </div>
+
+          {totpFactors.filter((f) => f.status === 'verified').length > 0 && (
+            <div className="space-y-1.5 rounded-lg border border-white/10 bg-[#0F1218] p-2.5">
+              <p className="text-[11px] font-medium text-[#94A3B8]">TOTPs activos</p>
+              {totpFactors
+                .filter((f) => f.status === 'verified')
+                .map((f) => (
+                  <div
+                    key={f.id}
+                    className="flex items-center justify-between gap-2 text-xs text-white"
+                  >
+                    <span className="truncate">
+                      {f.friendly_name || 'Autenticador TOTP'} ·{' '}
+                      <span className="text-[#64748B]">
+                        {new Date(f.created_at).toLocaleDateString('es-AR')}
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteTotp(f.id)}
+                      className="rounded p-1 text-rose-400 hover:bg-rose-500/15"
+                      title="Eliminar TOTP"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ))}
+            </div>
+          )}
+
+          {passkeys.length > 0 && (
+            <div className="space-y-1.5 rounded-lg border border-white/10 bg-[#0F1218] p-2.5">
+              <p className="text-[11px] font-medium text-[#94A3B8]">Passkeys registradas</p>
+              {passkeys.map((pk) => (
+                <div
+                  key={pk.id}
+                  className="flex items-center justify-between gap-2 text-xs text-white"
+                >
+                  <span className="truncate">
+                    {pk.friendly_name || 'Passkey'} ·{' '}
+                    <span className="text-[#64748B]">
+                      {new Date(pk.created_at).toLocaleDateString('es-AR')}
+                    </span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => handleDeletePasskey(pk.id)}
+                    className="rounded p-1 text-rose-400 hover:bg-rose-500/15"
+                    title="Eliminar Passkey"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
 
         {statusMsg && <p className="text-xs text-sky-300">{statusMsg}</p>}
