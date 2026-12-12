@@ -2,6 +2,17 @@
 
 ¡Gracias por tu interés en colaborar con **Kuota**! Este proyecto es open-source bajo licencia **MIT**.
 
+## Desarrollo rápido sin Supabase (Modo Demo)
+
+No necesitás crear un proyecto de Supabase ni configurar variables `.env` para colaborar:
+
+1. Instalá dependencias y levantá el servidor local:
+   ```bash
+   npm install
+   npm run dev
+   ```
+2. En la pantalla de login tocá **"Probar Modo Demo"** para cargar tarjetas, gastos en cuotas, sueldo y espacio compartido de ejemplo en memoria.
+
 ## Flujo de trabajo
 
 1. Hacé un **Fork** del repositorio y creá una rama desde `dev`:

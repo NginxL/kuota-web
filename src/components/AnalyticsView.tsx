@@ -8,6 +8,7 @@ import {
 } from '../lib/calculations';
 import {
   getDefaultArgentinaHolidays,
+  getMonthKey,
   isFixedPlanActiveInMonth,
   type CardRecord,
   type ExpenseInstallmentRecord,
@@ -31,6 +32,8 @@ interface AnalyticsViewProps {
   installments: ExpenseInstallmentRecord[];
   fixedValues: FixedExpenseValueRecord[];
   indexRates: IndexRateRecord[];
+  sharedMonthlyIncomeByMonth?: Record<string, number>;
+  sharedBaselineIncome?: number;
 }
 
 const PIE_COLORS = ['#6366F1', '#0EA5E9', '#10B981', '#F59E0B', '#EC4899', '#8B5CF6', '#EF4444'];
@@ -49,6 +52,8 @@ export function AnalyticsView({
   installments,
   fixedValues,
   indexRates,
+  sharedMonthlyIncomeByMonth = {},
+  sharedBaselineIncome = 0,
 }: AnalyticsViewProps) {
   const fmt = (v: number) => formatCurrency(v, currency, currencyFormat);
 
@@ -165,12 +170,13 @@ export function AnalyticsView({
 
     const dailyHours = calculateHoursFromTimes(defaultStartTime, defaultEndTime) || 10;
     const wDays = getWorkingDaysInMonth(y, m, getDefaultArgentinaHolidays(m));
-    const projectedIncome = calculateFullSalarySummary(
-      wDays.length * dailyHours,
-      hourlyRate,
-      incomeItems,
-      0,
-    ).toInvoice;
+    const ownProjectedIncome =
+      hourlyRate > 0
+        ? calculateFullSalarySummary(wDays.length * dailyHours, hourlyRate, incomeItems, 0).toInvoice
+        : 0;
+    const mKey = getMonthKey(y, m);
+    const sharedProjectedIncome = sharedMonthlyIncomeByMonth[mKey] ?? sharedBaselineIncome;
+    const projectedIncome = ownProjectedIncome + sharedProjectedIncome;
 
     return {
       label: `${es.app.monthNames[m - 1].slice(0, 3)} ${String(y).slice(-2)}`,

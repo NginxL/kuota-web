@@ -268,6 +268,30 @@ export function AuthView({ accentId, onChangeAccent, onDemoLogin }: AuthViewProp
             </button>
           )}
 
+          {mode === 'login' && isSupabaseConfigured && typeof window !== 'undefined' && Boolean(window.PublicKeyCredential) && (
+            <button
+              type="button"
+              disabled={loading}
+              onClick={async () => {
+                if (!supabase) return;
+                setError(null);
+                setInfo(null);
+                setLoading(true);
+                try {
+                  const { error: pkErr } = await supabase.auth.signInWithPasskey();
+                  if (pkErr) throw pkErr;
+                } catch (err) {
+                  setError(err instanceof Error ? err.message : 'No se pudo iniciar sesión con Passkey.');
+                } finally {
+                  setLoading(false);
+                }
+              }}
+              className="w-full rounded-lg border border-sky-500/35 bg-sky-500/10 px-4 py-2 text-xs font-semibold text-sky-200 transition hover:bg-sky-500/20 disabled:opacity-50"
+            >
+              Entrar con Passkey (huella / Face ID)
+            </button>
+          )}
+
           <button
             type="button"
             onClick={onDemoLogin}

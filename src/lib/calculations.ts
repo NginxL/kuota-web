@@ -457,3 +457,61 @@ export function isSideJobEntryInMonth(
   if (!ref) return true;
   return ref === targetMonthKey;
 }
+
+/**
+ * Resolves the billing (year, month) in which a new expense should start,
+ * advancing to the next month when `purchaseDate` falls after the card's closing date.
+ */
+export function resolveBillingStartMonth(
+  card: CardBillingRule | null | undefined,
+  purchaseDateStr: string | null | undefined,
+  fallbackYear: number,
+  fallbackMonth: number,
+): { year: number; month: number } {
+  if (!card || !purchaseDateStr) {
+    return { year: fallbackYear, month: fallbackMonth };
+  }
+  const match = purchaseDateStr.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) {
+    return { year: fallbackYear, month: fallbackMonth };
+  }
+  const pYear = Number(match[1]);
+  const pMonth = Number(match[2]);
+  const pDay = Number(match[3]);
+  const purchaseDate = new Date(pYear, pMonth - 1, pDay);
+
+  const hasClosingRule =
+    card.closingRuleType === 'nth_weekday' ||
+    (card.closingDay !== null && card.closingDay !== undefined);
+  if (!hasClosingRule) {
+    return { year: pYear, month: pMonth };
+  }
+
+  for (let offset = 0; offset <= 2; offset++) {
+    const total = pYear * 12 + (pMonth - 1) + offset;
+    const cy = Math.floor(total / 12);
+    const cm = (total % 12) + 1;
+
+    let closingDate: Date | null = null;
+    if (card.closingRuleType === 'nth_weekday') {
+      closingDate = resolveCardDatesForMonth(card, cy, cm).closingDate;
+    } else if (card.closingDay) {
+      if (card.closingDay <= card.dueDay) {
+        const dim = new Date(cy, cm, 0).getDate();
+        closingDate = new Date(cy, cm - 1, Math.min(card.closingDay, dim));
+      } else {
+        const prevTotal = cy * 12 + (cm - 1) - 1;
+        const py = Math.floor(prevTotal / 12);
+        const pm = (prevTotal % 12) + 1;
+        const dim = new Date(py, pm, 0).getDate();
+        closingDate = new Date(py, pm - 1, Math.min(card.closingDay, dim));
+      }
+    }
+
+    if (closingDate && purchaseDate.getTime() <= closingDate.getTime()) {
+      return { year: cy, month: cm };
+    }
+  }
+
+  return { year: pYear, month: pMonth };
+}

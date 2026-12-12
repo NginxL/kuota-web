@@ -302,8 +302,7 @@ export function FamilySpacesView({
                       </div>
                     ) : (
                       spCards.map((card) => {
-                        const canRemoveCard =
-                          isOwner || !card.userId || card.userId === currentUserId;
+                        const canRemoveCard = !card.userId || card.userId === currentUserId;
                         return (
                           <MiniPlasticCard
                             key={card.id}

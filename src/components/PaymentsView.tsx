@@ -267,9 +267,14 @@ export function PaymentsView({
       items: UnifiedPaymentRow[];
     }[] = [];
 
+    const sortPaymentRows = (a: UnifiedPaymentRow, b: UnifiedPaymentRow) =>
+      Number(a.isPaid) - Number(b.isPaid) ||
+      (a.plan.purchaseDate ?? '9999-99-99').localeCompare(b.plan.purchaseDate ?? '9999-99-99') ||
+      a.plan.description.localeCompare(b.plan.description);
+
     const noCardItems = rows
       .filter((r) => r.effectiveCardId === null)
-      .sort((a, b) => Number(a.isPaid) - Number(b.isPaid));
+      .sort(sortPaymentRows);
 
     list.push({
       key: 'no-card',
@@ -288,12 +293,15 @@ export function PaymentsView({
 
       const items = rows
         .filter((r) => r.effectiveCardId === card.id)
-        .sort((a, b) => Number(a.isPaid) - Number(b.isPaid));
-      const { dueDate } = resolveCardDatesForMonth(card, year, month);
+        .sort(sortPaymentRows);
+      const { closingDate, dueDate } = resolveCardDatesForMonth(card, year, month);
+      const closingText = closingDate
+        ? ` · Cierra ${closingDate.getDate()}/${closingDate.getMonth() + 1}`
+        : '';
       list.push({
         key: card.id,
         title: card.name,
-        dueLabel: `Vence ${dueDate.getDate()}/${dueDate.getMonth() + 1}`,
+        dueLabel: `Vence ${dueDate.getDate()}/${dueDate.getMonth() + 1}${closingText}`,
         colorHex: card.colorHex,
         cardId: card.id,
         items,
@@ -612,7 +620,10 @@ export function PaymentsView({
                                 className="rounded border border-white/15 bg-[#0F1218] px-2 py-1 text-xs text-white"
                               />
                             ) : item.plan.purchaseDate ? (
-                              item.plan.purchaseDate
+                              (() => {
+                                const [yy, mm, dd] = item.plan.purchaseDate.split('-');
+                                return dd && mm && yy ? `${dd}/${mm}/${yy}` : item.plan.purchaseDate;
+                              })()
                             ) : (
                               '—'
                             )}

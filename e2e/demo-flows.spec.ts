@@ -68,6 +68,8 @@ test('creates an installment expense in demo mode', async ({ page }) => {
   await card.getByPlaceholder('Descripción...').fill('Curso E2E');
 
   const newRow = card.locator('tbody tr').last();
+  // Clear purchase date so the installment stays in the displayed month regardless of Visa Demo's closing rule.
+  await newRow.locator('input[type="date"]').fill('');
   await newRow.locator('select').first().selectOption('installments');
   await newRow.getByTitle('Cuota inicial').fill('1');
   await newRow.getByTitle('Total cuotas').fill('3');

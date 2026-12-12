@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ArrowRight, Calendar, CheckCircle2, Circle, Edit3, PiggyBank, RotateCcw } from 'lucide-react';
+import { ArrowRight, Calendar, CheckCircle2, Circle, Edit3, PiggyBank, RotateCcw, Users, X } from 'lucide-react';
 import { es } from '../i18n/es';
 import {
   calculateExpectedRemainder,
@@ -7,7 +7,7 @@ import {
   resolveCardDatesForMonth,
   sortCardsByDueDate,
 } from '../lib/calculations';
-import type { CardRecord, PaymentDateConfig } from '../lib/kuotaStore';
+import type { CardRecord, PaymentDateConfig, SharedSalaryBreakdownItem } from '../lib/kuotaStore';
 import type { AccentTheme } from '../lib/theme';
 
 export interface DashboardCardTotals {
@@ -44,6 +44,14 @@ interface DashboardViewProps {
   fixedNoCardPaid: number;
   noCardItems?: DashboardNoCardItem[];
   paymentDates: PaymentDateConfig[];
+  ownSalaryBreakdown?: {
+    name: string;
+    prevMonthQ2: number;
+    currentMonthQ1: number;
+    currentMonthQ2: number;
+    extras: number;
+  };
+  sharedSalaryBreakdown?: SharedSalaryBreakdownItem[];
 }
 
 export function DashboardView({
@@ -64,9 +72,12 @@ export function DashboardView({
   fixedNoCardPaid,
   noCardItems = [],
   paymentDates,
+  ownSalaryBreakdown,
+  sharedSalaryBreakdown = [],
 }: DashboardViewProps) {
   const [editingCarryOver, setEditingCarryOver] = useState(false);
   const [carryOverInput, setCarryOverInput] = useState('');
+  const [showIncomeModal, setShowIncomeModal] = useState(false);
 
   const fmt = (v: number) => formatCurrency(v, currency, currencyFormat);
 
@@ -158,7 +169,17 @@ export function DashboardView({
       {/* KPIs */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <div className="rounded-xl border border-white/10 bg-[#171B24] p-4">
-          <p className="text-xs text-[#94A3B8]">Disponible este mes (sin Q2)</p>
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs text-[#94A3B8]">Disponible este mes (sin Q2)</p>
+            <button
+              type="button"
+              onClick={() => setShowIncomeModal(true)}
+              className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-white/5 px-2 py-0.5 text-[11px] text-[#CBD5E1] hover:bg-white/10 hover:text-white"
+            >
+              <Users className="h-3 w-3" />
+              Desglose
+            </button>
+          </div>
           <p className="mt-1 text-xl font-semibold text-emerald-400">{fmt(availableWithoutQ2)}</p>
           <p className="mt-1 text-[11px] text-[#64748B]">
             Q2 ant.: {fmt(prevMonthQ2Income)} · Q1 act.: {fmt(currentMonthQ1Income)}
@@ -483,6 +504,102 @@ export function DashboardView({
           </div>
         )}
       </section>
+
+      {/* Modal de desglose de ingresos por miembro */}
+      {showIncomeModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+          onClick={() => setShowIncomeModal(false)}
+        >
+          <div
+            className="w-full max-w-lg rounded-2xl border border-white/10 bg-[#171B24] p-5 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-white/10 pb-3">
+              <div>
+                <h3 className="text-base font-semibold text-white">Desglose de sueldos e ingresos</h3>
+                <p className="text-xs text-[#94A3B8]">
+                  {es.app.monthNames[month - 1]} {year} · por miembro
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowIncomeModal(false)}
+                className="rounded-lg p-1.5 text-[#94A3B8] hover:bg-white/5 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3 max-h-[65vh] overflow-y-auto pr-1">
+              {[
+                ...(ownSalaryBreakdown &&
+                (ownSalaryBreakdown.prevMonthQ2 > 0 ||
+                  ownSalaryBreakdown.currentMonthQ1 > 0 ||
+                  ownSalaryBreakdown.currentMonthQ2 > 0 ||
+                  ownSalaryBreakdown.extras > 0)
+                  ? [{ userId: 'own', ...ownSalaryBreakdown, isOwn: true }]
+                  : []),
+                ...sharedSalaryBreakdown.map((m) => ({ ...m, isOwn: false })),
+              ].map((member) => {
+                const memberAvailable = member.prevMonthQ2 + member.currentMonthQ1 + member.extras;
+                return (
+                  <div
+                    key={member.userId}
+                    className="rounded-xl border border-white/10 bg-[#0F1218] p-3.5 space-y-2"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-medium text-white">
+                        {member.name}
+                        {member.isOwn && (
+                          <span className="ml-2 rounded bg-white/10 px-1.5 py-0.5 text-[10px] text-[#CBD5E1]">
+                            Vos
+                          </span>
+                        )}
+                      </span>
+                      <span className="text-sm font-semibold text-emerald-400">
+                        {fmt(memberAvailable)}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs text-[#94A3B8]">
+                      <div className="flex justify-between">
+                        <span>2.ª quincena ant.:</span>
+                        <span className="text-[#E2E8F0]">{fmt(member.prevMonthQ2)}</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span>1.ª quincena act.:</span>
+                        <span className="text-[#E2E8F0]">{fmt(member.currentMonthQ1)}</span>
+                      </div>
+                      {member.extras > 0 && (
+                        <div className="flex justify-between">
+                          <span>Extras:</span>
+                          <span className="text-[#E2E8F0]">{fmt(member.extras)}</span>
+                        </div>
+                      )}
+                      <div className="flex justify-between">
+                        <span>2.ª quincena (próx. 1.°):</span>
+                        <span className="text-sky-400">{fmt(member.currentMonthQ2)}</span>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+
+              {effectivePreviousRemainder !== 0 && (
+                <div className="flex items-center justify-between rounded-xl border border-white/10 bg-[#0F1218] px-3.5 py-2.5 text-xs">
+                  <span className="text-[#94A3B8]">Resto del mes pasado</span>
+                  <span className="font-medium text-white">{fmt(effectivePreviousRemainder)}</span>
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center justify-between border-t border-white/10 pt-3 text-sm">
+              <span className="text-[#94A3B8]">Total disponible este mes (sin Q2)</span>
+              <span className="font-semibold text-emerald-400">{fmt(availableWithoutQ2)}</span>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

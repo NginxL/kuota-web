@@ -27,6 +27,8 @@ export interface CardRecord {
 
 export interface PaymentDateConfig {
   id: string;
+  userId?: string;
+  isOwn?: boolean;
   dayOfMonth: number;
   label: string;
   cardIds: string[];
@@ -217,9 +219,24 @@ export interface UserProfileSettings {
   carryOverOverride: number | null;
 }
 
+export interface SharedSalaryBreakdownItem {
+  userId: string;
+  name: string;
+  prevMonthQ2: number;
+  currentMonthQ1: number;
+  currentMonthQ2: number;
+  extras: number;
+}
+
 export interface KuotaState {
   profile: UserProfileSettings;
   sharedSpaceIncome: number;
+  sharedPrevMonthQ2Income: number;
+  sharedCurrentMonthQ1Income: number;
+  sharedCurrentMonthQ2Income: number;
+  sharedExtrasIncome: number;
+  sharedSalaryBreakdown: SharedSalaryBreakdownItem[];
+  sharedMonthlyIncomeByMonth: Record<string, number>;
   spaces: PaymentSpaceRecord[];
   cards: CardRecord[];
   paymentDates: PaymentDateConfig[];
@@ -276,6 +293,12 @@ export function createEmptyState(year: number, month: number): KuotaState {
       carryOverOverride: null,
     },
     sharedSpaceIncome: 0,
+    sharedPrevMonthQ2Income: 0,
+    sharedCurrentMonthQ1Income: 0,
+    sharedCurrentMonthQ2Income: 0,
+    sharedExtrasIncome: 0,
+    sharedSalaryBreakdown: [],
+    sharedMonthlyIncomeByMonth: {},
     spaces: [],
     cards: [],
     paymentDates: [],
@@ -491,6 +514,9 @@ export async function loadKuotaFromSupabase(
 ): Promise<Partial<KuotaState>> {
   if (!supabase) return {};
 
+  const prevMonth = month === 1 ? 12 : month - 1;
+  const prevYear = month === 1 ? year - 1 : year;
+
   const [
     profileRes,
     spacesRes,
@@ -506,6 +532,7 @@ export async function loadKuotaFromSupabase(
     sideJobEntriesRes,
     spaceInvitesRes,
     sharedBalancesRes,
+    sharedProfilesRes,
     auditRes,
     salaryMonthStatesRes,
   ] = await Promise.all([
@@ -524,10 +551,9 @@ export async function loadKuotaFromSupabase(
     supabase.from('space_invites').select('*'),
     supabase
       .from('monthly_balances')
-      .select('user_id, expected_salary, actual_salary_override, space_id')
-      .eq('year', year)
-      .eq('month', month)
+      .select('user_id, year, month, expected_salary, actual_salary_override, q1_income, q2_income, extras_income, space_id')
       .neq('user_id', userId),
+    supabase.from('profiles').select('id, full_name').neq('id', userId),
     supabase.from('audit_logs').select('*').order('created_at', { ascending: false }).limit(20),
     supabase.from('salary_month_states').select('*').eq('user_id', userId),
   ]);
@@ -547,6 +573,7 @@ export async function loadKuotaFromSupabase(
     sideJobEntriesRes,
     spaceInvitesRes,
     sharedBalancesRes,
+    sharedProfilesRes,
     auditRes,
     salaryMonthStatesRes,
   ]
@@ -610,6 +637,8 @@ export async function loadKuotaFromSupabase(
     const links = payDateCardsRes.data ?? [];
     partial.paymentDates = payDatesRes.data.map((pd) => ({
       id: pd.id,
+      userId: pd.user_id,
+      isOwn: pd.user_id === userId,
       dayOfMonth: pd.day_of_month,
       label: pd.label || `Cobro ${pd.day_of_month}`,
       cardIds: links.filter((l) => l.payment_date_id === pd.id).map((l) => l.payment_method_id),
@@ -731,10 +760,70 @@ export async function loadKuotaFromSupabase(
   }
 
   if (sharedBalancesRes.data) {
-    partial.sharedSpaceIncome = sharedBalancesRes.data.reduce(
-      (acc, row) => acc + Number(row.actual_salary_override ?? row.expected_salary ?? 0),
-      0,
-    );
+    const nameByUserId = new Map<string, string>();
+    for (const p of sharedProfilesRes.data ?? []) {
+      if (p.full_name) nameByUserId.set(p.id, p.full_name);
+    }
+
+    let q1Sum = 0;
+    let q2Sum = 0;
+    let extrasSum = 0;
+    let prevQ2Sum = 0;
+    const breakdownMap = new Map<string, SharedSalaryBreakdownItem>();
+    const byMonth: Record<string, number> = {};
+
+    for (const row of sharedBalancesRes.data) {
+      const uid = row.user_id as string;
+      const q1 = Number(row.q1_income ?? 0);
+      const q2 = Number(row.q2_income ?? 0);
+      const extras = Number(row.extras_income ?? 0);
+      const fallback = Number(row.actual_salary_override ?? row.expected_salary ?? 0);
+
+      if (q1 > 0 || q2 > 0) {
+        const mKey = getMonthKey(row.year, row.month);
+        byMonth[mKey] = (byMonth[mKey] ?? 0) + q1 + q2 + extras;
+      }
+
+      if (row.year === year && row.month === month) {
+        const rowExtras = q1 === 0 && q2 === 0 ? extras + fallback : extras;
+        q1Sum += q1;
+        q2Sum += q2;
+        extrasSum += rowExtras;
+        const entry = breakdownMap.get(uid) ?? {
+          userId: uid,
+          name: nameByUserId.get(uid) || 'Miembro compartido',
+          prevMonthQ2: 0,
+          currentMonthQ1: 0,
+          currentMonthQ2: 0,
+          extras: 0,
+        };
+        entry.currentMonthQ1 += q1;
+        entry.currentMonthQ2 += q2;
+        entry.extras += rowExtras;
+        breakdownMap.set(uid, entry);
+      } else if (row.year === prevYear && row.month === prevMonth) {
+        const rowPrevQ2 = q2 > 0 ? q2 : fallback;
+        prevQ2Sum += rowPrevQ2;
+        const entry = breakdownMap.get(uid) ?? {
+          userId: uid,
+          name: nameByUserId.get(uid) || 'Miembro compartido',
+          prevMonthQ2: 0,
+          currentMonthQ1: 0,
+          currentMonthQ2: 0,
+          extras: 0,
+        };
+        entry.prevMonthQ2 += rowPrevQ2;
+        breakdownMap.set(uid, entry);
+      }
+    }
+
+    partial.sharedCurrentMonthQ1Income = q1Sum;
+    partial.sharedCurrentMonthQ2Income = q2Sum;
+    partial.sharedExtrasIncome = extrasSum;
+    partial.sharedPrevMonthQ2Income = prevQ2Sum;
+    partial.sharedSpaceIncome = q1Sum + q2Sum + extrasSum;
+    partial.sharedSalaryBreakdown = Array.from(breakdownMap.values());
+    partial.sharedMonthlyIncomeByMonth = byMonth;
   }
 
   if (auditRes.data) {
